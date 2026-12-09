@@ -32,6 +32,55 @@ std::filesystem::path generated_archive_path(std::string_view filename) {
     return generated_archive_dir() / std::string{filename};
 }
 
+std::filesystem::path generated_source_path(std::string_view filename) {
+    return std::filesystem::path{LIBBSA_SOURCE_DIR} / "tests" / "fixtures" / "generated" /
+           "source" / std::string{filename};
+}
+
+std::vector<std::byte> read_binary_file(const std::filesystem::path& path) {
+    std::ifstream stream{path, std::ios::binary};
+    REQUIRE(stream.good());
+    std::vector<std::byte> bytes;
+    for (char ch = 0; stream.get(ch);) {
+        bytes.push_back(static_cast<std::byte>(static_cast<unsigned char>(ch)));
+    }
+    return bytes;
+}
+
+void write_u32_le(std::vector<std::byte>& bytes, std::size_t offset, std::uint32_t value) {
+    REQUIRE(offset + 4U <= bytes.size());
+    bytes[offset + 0U] = static_cast<std::byte>(value & 0xFFU);
+    bytes[offset + 1U] = static_cast<std::byte>((value >> 8U) & 0xFFU);
+    bytes[offset + 2U] = static_cast<std::byte>((value >> 16U) & 0xFFU);
+    bytes[offset + 3U] = static_cast<std::byte>((value >> 24U) & 0xFFU);
+}
+
+std::vector<std::byte> make_legacy_bc1_cubemap_dds(std::uint32_t caps2_flags,
+                                                   std::size_t face_count) {
+    constexpr std::size_t legacy_header_size = 128U;
+    constexpr std::size_t bc1_4x4_face_bytes = 8U;
+    std::vector<std::byte> bytes(legacy_header_size + face_count * bc1_4x4_face_bytes,
+                                 std::byte{0});
+    bytes[0] = std::byte{'D'};
+    bytes[1] = std::byte{'D'};
+    bytes[2] = std::byte{'S'};
+    bytes[3] = std::byte{' '};
+    write_u32_le(bytes, 4U, 124U);          // DDS_HEADER::dwSize
+    write_u32_le(bytes, 8U, 0x00001007U);   // CAPS | HEIGHT | WIDTH | PIXELFORMAT
+    write_u32_le(bytes, 12U, 4U);           // dwHeight
+    write_u32_le(bytes, 16U, 4U);           // dwWidth
+    write_u32_le(bytes, 28U, 1U);           // dwMipMapCount
+    write_u32_le(bytes, 76U, 32U);          // ddspf.dwSize
+    write_u32_le(bytes, 80U, 0x00000004U);  // DDPF_FOURCC
+    bytes[84] = std::byte{'D'};
+    bytes[85] = std::byte{'X'};
+    bytes[86] = std::byte{'T'};
+    bytes[87] = std::byte{'1'};
+    write_u32_le(bytes, 108U, 0x00001008U);  // DDSCAPS_COMPLEX | DDSCAPS_TEXTURE
+    write_u32_le(bytes, 112U, caps2_flags);  // dwCaps2
+    return bytes;
+}
+
 nlohmann::json read_json_file(const std::filesystem::path& path) {
     std::ifstream stream{path};
     return nlohmann::json::parse(stream);
@@ -141,13 +190,15 @@ void require_directxtex_metadata_matches_manifest(std::span<const std::byte> dds
     auto metadata = libbsa::texture::analyze_dds_metadata(dds_bytes);
     REQUIRE(metadata.has_value());
 
-    const auto& expected_metadata = expected.at("expected_directxtex_metadata");
+    REQUIRE_FALSE(expected.contains("expected_directxtex_metadata"));
+    const auto& expected_metadata = expected.at("expected_public_texture_metadata");
     REQUIRE(metadata.value().width == expected_metadata.at("width").get<std::uint32_t>());
     REQUIRE(metadata.value().height == expected_metadata.at("height").get<std::uint32_t>());
-    REQUIRE(metadata.value().mip_count == expected_metadata.at("mipLevels").get<std::uint32_t>());
-    REQUIRE(metadata.value().dxgi_format == expected_metadata.at("format").get<std::uint32_t>());
-    REQUIRE(metadata.value().array_size == expected_metadata.at("arraySize").get<std::uint32_t>());
-    REQUIRE(metadata.value().is_cubemap == expected_metadata.at("isCubemap").get<bool>());
+    REQUIRE(metadata.value().mip_count == expected_metadata.at("mip_count").get<std::uint32_t>());
+    REQUIRE(metadata.value().dxgi_format ==
+            expected_metadata.at("dxgi_format").get<std::uint32_t>());
+    REQUIRE(metadata.value().array_size == expected_metadata.at("array_size").get<std::uint32_t>());
+    REQUIRE(metadata.value().is_cubemap == expected_metadata.at("is_cubemap").get<bool>());
 }
 
 }  // namespace
@@ -245,6 +296,7 @@ TEST_CASE("ba2_dx10_compressed_chunk_fallbacks preserve reconstructed fixture by
 
 TEST_CASE("ba2_dx10_directxtex validates reconstructed DDS metadata",
           "[unit][fixture][ba2_dx10_directxtex]") {
+    bool saw_cubemap = false;
     for (const auto& fixture : success_fixtures()) {
         const auto manifest = read_json_file(generated_archive_path(fixture.manifest));
         auto opened =
@@ -255,8 +307,14 @@ TEST_CASE("ba2_dx10_directxtex validates reconstructed DDS metadata",
             auto bytes = opened.value().extract_bytes(expected.at("path").get<std::string>());
             REQUIRE(bytes.has_value());
             require_directxtex_metadata_matches_manifest(bytes.value(), expected);
+            const auto& public_metadata = expected.at("expected_public_texture_metadata");
+            if (public_metadata.at("is_cubemap").get<bool>()) {
+                REQUIRE(public_metadata.at("array_size").get<std::uint32_t>() == 1U);
+                saw_cubemap = true;
+            }
         }
     }
+    REQUIRE(saw_cubemap);
 }
 
 TEST_CASE("ba2_dx10_extract detects partial_sink writes after header output",
@@ -279,4 +337,63 @@ TEST_CASE("ba2_dx10_extract detects partial_sink writes after header output",
 
     REQUIRE_FALSE(result.has_value());
     REQUIRE(result.error().code == libbsa::error_code::io_error);
+}
+
+TEST_CASE("analyze_dds_metadata reports logical cubemap array_size and rejects incomplete cubemaps",
+          "[unit][ba2_dx10_directxtex]") {
+    SECTION("single 6-face DX10 cubemap reports logical array_size 1") {
+        const auto bytes =
+            read_binary_file(generated_source_path("ba2_dx10_cubemap_bc1_unorm_6face.dds"));
+        auto metadata = libbsa::texture::analyze_dds_metadata(bytes);
+        REQUIRE(metadata.has_value());
+        CHECK(metadata.value().width == 32U);
+        CHECK(metadata.value().height == 32U);
+        CHECK(metadata.value().mip_count == 1U);
+        CHECK(metadata.value().dxgi_format == 71U);
+        CHECK(metadata.value().is_cubemap);
+        CHECK(metadata.value().array_size == 1U);
+    }
+
+    SECTION("12-face DX10 cubemap array reports logical array_size 2") {
+        const auto bytes =
+            read_binary_file(generated_source_path("ba2_dx10_cubemap_array_bc1_unorm_12face.dds"));
+        auto metadata = libbsa::texture::analyze_dds_metadata(bytes);
+        REQUIRE(metadata.has_value());
+        CHECK(metadata.value().width == 32U);
+        CHECK(metadata.value().height == 32U);
+        CHECK(metadata.value().mip_count == 1U);
+        CHECK(metadata.value().dxgi_format == 71U);
+        CHECK(metadata.value().is_cubemap);
+        CHECK(metadata.value().array_size == 2U);
+    }
+
+    SECTION(
+        "legacy complete 6-face cubemap succeeds with logical array_size 1 while incomplete "
+        "cubemap fails with format_error") {
+        constexpr std::uint32_t dds_cubemap_all_faces = 0x0000FE00U;
+        constexpr std::uint32_t dds_cubemap_negative_z = 0x00008000U;
+
+        const auto complete = make_legacy_bc1_cubemap_dds(dds_cubemap_all_faces, 6U);
+        auto complete_metadata = libbsa::texture::analyze_dds_metadata(complete);
+        REQUIRE(complete_metadata.has_value());
+        CHECK(complete_metadata.value().is_cubemap);
+        CHECK(complete_metadata.value().array_size == 1U);
+
+        const auto incomplete =
+            make_legacy_bc1_cubemap_dds(dds_cubemap_all_faces & ~dds_cubemap_negative_z, 5U);
+        auto incomplete_metadata = libbsa::texture::analyze_dds_metadata(incomplete);
+        REQUIRE_FALSE(incomplete_metadata.has_value());
+        CHECK(incomplete_metadata.error().code == libbsa::error_code::format_error);
+    }
+
+    SECTION("1D, 3D, and non-BA2 DXGI formats remain accepted by analyze_dds_metadata") {
+        for (const auto file :
+             {"ba2_dx10_unsupported_r8_unorm_1d.dds", "ba2_dx10_unsupported_r8g8b8a8_unorm_3d.dds",
+              "ba2_dx10_unsupported_r32g32b32a32_float.dds"}) {
+            INFO("fixture: " << file);
+            const auto bytes = read_binary_file(generated_source_path(file));
+            auto metadata = libbsa::texture::analyze_dds_metadata(bytes);
+            REQUIRE(metadata.has_value());
+        }
+    }
 }

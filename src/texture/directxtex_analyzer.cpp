@@ -58,14 +58,18 @@ result<void> validate_writer_source_shape(const DirectX::TexMetadata& metadata) 
         return error{error_code::format_error,
                      "DDS source depth is unsupported by the BA2 DX10 writer"};
     }
+    return {};
+}
+
+result<texture_metadata> translate_dds_metadata(const DirectX::TexMetadata& metadata) {
+    // DirectXTex reports cubemap arraySize as total face count (logical array
+    // elements * 6), whereas libbsa's texture_metadata::array_size represents
+    // logical array elements independently from cubemap state.
     if (metadata.IsCubemap() && (metadata.arraySize % 6U) != 0U) {
         return error{error_code::format_error,
                      "DDS cubemap source does not contain complete face groups"};
     }
-    return {};
-}
 
-result<texture_metadata> translate_source_metadata(const DirectX::TexMetadata& metadata) {
     auto width = checked_u32(metadata.width, "DDS width");
     if (!width) {
         return width.error();
@@ -108,33 +112,7 @@ result<texture_metadata> analyze_dds_metadata(std::span<const std::byte> dds_byt
                      "DDS metadata could not be loaded by the texture analyzer"};
     }
 
-    auto width = checked_u32(metadata.width, "DDS width");
-    if (!width) {
-        return width.error();
-    }
-    auto height = checked_u32(metadata.height, "DDS height");
-    if (!height) {
-        return height.error();
-    }
-    auto mip_count = checked_u32(metadata.mipLevels, "DDS mip count");
-    if (!mip_count) {
-        return mip_count.error();
-    }
-    auto array_size = checked_u32(metadata.arraySize, "DDS array size");
-    if (!array_size) {
-        return array_size.error();
-    }
-
-    texture_metadata translated{};
-    translated.width = width.value();
-    translated.height = height.value();
-    translated.mip_count = mip_count.value();
-    translated.dxgi_format = static_cast<std::uint32_t>(metadata.format);
-    translated.array_size = array_size.value();
-    translated.is_cubemap = metadata.IsCubemap();
-    translated.unknown_tex = 0U;
-    translated.cube_maps_raw = 0U;
-    return translated;
+    return translate_dds_metadata(metadata);
 }
 
 result<dds_source_analysis> analyze_dds_source(std::span<const std::byte> dds_bytes) {
@@ -155,7 +133,7 @@ result<dds_source_analysis> analyze_dds_source(std::span<const std::byte> dds_by
                      "DDS source format is unsupported by the BA2 DX10 writer"};
     }
 
-    auto translated = translate_source_metadata(metadata);
+    auto translated = translate_dds_metadata(metadata);
     if (!translated) {
         return translated.error();
     }

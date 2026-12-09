@@ -14,7 +14,11 @@ namespace libbsa::texture {
 ///
 /// The returned value is immediately translated into libbsa-owned texture
 /// metadata so internal callers and future writer phases do not pass
-/// third-party metadata objects across module seams.
+/// third-party metadata objects across module seams. Cubemap `array_size` is
+/// translated from DirectXTex's face count to logical cubemap count (dividing
+/// by 6), and incomplete cubemaps return `format_error`. Non-2D dimensions and
+/// DXGI formats outside the BA2 DX10 writer set remain accepted for callers
+/// such as TES4 BSA texture validation.
 result<texture_metadata> analyze_dds_metadata(std::span<const std::byte> dds_bytes);
 
 /// Copied image bytes for one validated DDS source subresource.
