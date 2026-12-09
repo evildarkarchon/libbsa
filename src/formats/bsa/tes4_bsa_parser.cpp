@@ -102,6 +102,19 @@ struct payload_descriptor {
     entry_compression compression;
 };
 
+/// Borrowed header, profile, and observation shared across one TES4 parse pass.
+struct parse_context {
+    const header_fields& header;
+    const tes4_bsa_profile& profile;
+    const detail::host_file_observation& observation;
+
+    /// Returns the observed archive byte size, already bounds-checked against
+    /// `std::size_t` by `materialize_tes4_bsa_archive`.
+    [[nodiscard]] std::size_t archive_size() const noexcept {
+        return static_cast<std::size_t>(observation.size());
+    }
+};
+
 result<void> skip_checked(detail::binary_reader& reader, std::size_t count) {
     auto skipped = reader.skip(count);
     if (!skipped) {
@@ -511,26 +524,26 @@ result<std::uint32_t> stored_payload_size(const file_record& record, std::size_t
 
 /// Reads prefix-dependent TES4 payload metadata directly from the borrowed
 /// Host File Observation into stack buffers.
-result<payload_descriptor> make_payload_descriptor(
-    const tes4_bsa_profile& profile, const header_fields& header, const file_record& record,
-    std::size_t archive_size, std::size_t metadata_size,
-    const detail::host_file_observation& observation) {
+result<payload_descriptor> make_payload_descriptor(const parse_context& context,
+                                                   const file_record& record,
+                                                   std::size_t metadata_size) {
+    const auto archive_size = context.archive_size();
     auto stored_size = stored_payload_size(record, archive_size, metadata_size);
     if (!stored_size) {
         return stored_size.error();
     }
 
     const auto compression =
-        profile.reader_entry_compression(header.archive_flags, record.size_flags);
+        context.profile.reader_entry_compression(context.header.archive_flags, record.size_flags);
     std::uint32_t embedded_prefix = 0;
-    if (profile.reader_has_embedded_names(header.archive_flags)) {
+    if (context.profile.reader_has_embedded_names(context.header.archive_flags)) {
         if (!detail::span_fits(record.offset, 1U, archive_size)) {
             return error{error_code::format_error,
                          "TES4 BSA embedded-name prefix is outside the archive"};
         }
         std::array<std::byte, 1U> length_byte{};
         auto read_result =
-            observation.read_into(record.offset, length_byte, "TES4 BSA payload prefix");
+            context.observation.read_into(record.offset, length_byte, "TES4 BSA payload prefix");
         if (!read_result) {
             return read_result.error();
         }
@@ -553,7 +566,8 @@ result<payload_descriptor> make_payload_descriptor(
                          "TES4 BSA compressed payload size prefix is truncated"};
         }
         std::array<std::byte, 4U> raw_size_bytes{};
-        auto read_result = observation.read_into(cursor, raw_size_bytes, "TES4 BSA payload prefix");
+        auto read_result =
+            context.observation.read_into(cursor, raw_size_bytes, "TES4 BSA payload prefix");
         if (!read_result) {
             return read_result.error();
         }
@@ -569,20 +583,20 @@ result<payload_descriptor> make_payload_descriptor(
                               compression};
 }
 
-result<std::vector<entry_metadata>> materialize_entries(
-    std::size_t archive_size, const header_fields& header, std::size_t metadata_table_size,
-    std::span<const folder_block> folder_blocks, std::span<const std::string> file_names,
-    const tes4_bsa_profile& profile, const detail::host_file_observation& observation) {
+result<std::vector<entry_metadata>> materialize_entries(const parse_context& context,
+                                                        std::size_t metadata_table_size,
+                                                        std::span<const folder_block> folder_blocks,
+                                                        std::span<const std::string> file_names) {
     try {
         std::vector<entry_metadata> entries;
-        auto reserved_entries =
-            detail::reserve_metadata_vector(entries, header.file_count, "TES4 BSA entry metadata");
+        auto reserved_entries = detail::reserve_metadata_vector(entries, context.header.file_count,
+                                                                "TES4 BSA entry metadata");
         if (!reserved_entries) {
             return reserved_entries.error();
         }
         std::unordered_set<std::string> canonical_paths;
-        auto reserved_paths = detail::reserve_metadata_set(canonical_paths, header.file_count,
-                                                           "TES4 BSA canonical path set");
+        auto reserved_paths = detail::reserve_metadata_set(
+            canonical_paths, context.header.file_count, "TES4 BSA canonical path set");
         if (!reserved_paths) {
             return reserved_paths.error();
         }
@@ -617,8 +631,7 @@ result<std::vector<entry_metadata>> materialize_entries(
                                  "TES4 BSA file record hash does not match filename table"};
                 }
 
-                auto payload = make_payload_descriptor(profile, header, record, archive_size,
-                                                       metadata_table_size, observation);
+                auto payload = make_payload_descriptor(context, record, metadata_table_size);
                 if (!payload) {
                     return payload.error();
                 }
@@ -645,7 +658,7 @@ result<std::vector<entry_metadata>> materialize_entries(
                     payload.value().stored_size, payload.value().payload_offset, record.hash,
                     payload.value().compression,
                     record.size_flags & tes4_bsa_file_size_compression_toggle,
-                    profile.reader_has_embedded_names(header.archive_flags),
+                    context.profile.reader_has_embedded_names(context.header.archive_flags),
                     payload.value().embedded_prefix_size});
             }
         }
@@ -663,10 +676,10 @@ result<std::vector<entry_metadata>> materialize_entries(
 }
 
 /// Materializes the catalog from observed TES4 tables and the same Host File Observation.
-result<opened_bsa_archive> parse_tes4_bsa_archive_impl(
-    const header_fields& header, std::size_t read_bound, std::span<const std::byte> table_bytes,
-    std::size_t archive_size, const tes4_bsa_profile& profile,
-    const detail::host_file_observation& observation) {
+result<opened_bsa_archive> parse_tes4_bsa_archive_impl(const parse_context& context,
+                                                       std::span<const std::byte> table_bytes) {
+    const auto& header = context.header;
+    const auto& profile = context.profile;
     detail::binary_reader reader{table_bytes};
     auto skipped_header = reader.skip(tes4_bsa_header_size);
     if (!skipped_header) {
@@ -691,19 +704,6 @@ result<opened_bsa_archive> parse_tes4_bsa_archive_impl(
                      "TES4 BSA archive does not include usable entry names"};
     }
 
-    const auto folder_record_size = profile.folder_record_size();
-    // The caller must have supplied at least the read bound; anything past the
-    // table's true end is simply never walked. Requiring the bound rather than a
-    // header-derived exact size is what lets an archive with a wrong
-    // TotalFolderNameLength still be read.
-    std::size_t folder_records_size = 0;
-    if (!multiply_fits(header.folder_count, folder_record_size, folder_records_size) ||
-        !span_fits(tes4_bsa_header_size, folder_records_size, table_bytes.size()) ||
-        table_bytes.size() < read_bound) {
-        return error{error_code::format_error,
-                     "TES4 BSA folder record span is outside the archive"};
-    }
-
     auto folder_records = read_folder_records(reader, header, profile);
     if (!folder_records) {
         return folder_records.error();
@@ -712,12 +712,9 @@ result<opened_bsa_archive> parse_tes4_bsa_archive_impl(
     if (!folder_counts) {
         return folder_counts.error();
     }
-    detail::binary_reader table_validator{table_bytes};
-    auto skipped_header_and_records =
-        table_validator.skip(tes4_bsa_header_size + folder_records_size);
-    if (!skipped_header_and_records) {
-        return skipped_header_and_records.error();
-    }
+    // Validate table offsets and spans from the end of the folder record table
+    // without advancing `reader`, which still owns the sequential decode pass.
+    detail::binary_reader table_validator{reader};
     auto tables =
         validate_tables(table_validator, header, folder_records.value(), table_bytes.size());
     if (!tables) {
@@ -749,9 +746,8 @@ result<opened_bsa_archive> parse_tes4_bsa_archive_impl(
     // bytes no name consumes.
     const auto metadata_table_size = reader.position();
 
-    auto entries =
-        materialize_entries(archive_size, header, metadata_table_size, folder_blocks.value().blocks,
-                            file_names.value().names, profile, observation);
+    auto entries = materialize_entries(context, metadata_table_size, folder_blocks.value().blocks,
+                                       file_names.value().names);
     if (!entries) {
         return entries.error();
     }
@@ -818,9 +814,8 @@ result<opened_bsa_archive> materialize_tes4_bsa_archive(
         return table_bytes.error();
     }
 
-    return parse_tes4_bsa_archive_impl(header.value(), read_bound.value(), table_bytes.value(),
-                                       static_cast<std::size_t>(archive_size), profile,
-                                       observation);
+    return parse_tes4_bsa_archive_impl(parse_context{header.value(), profile, observation},
+                                       table_bytes.value());
 }
 
 }  // namespace libbsa::formats::bsa
