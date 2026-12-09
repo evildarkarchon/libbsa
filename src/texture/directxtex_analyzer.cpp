@@ -1,5 +1,7 @@
 #include "texture/directxtex_analyzer.hpp"
 
+#include "texture/dds_layout.hpp"
+
 // The analyzer includes Windows-backed texture headers privately; NOMINMAX
 // keeps those headers from rewriting standard-library min/max calls in this
 // translation unit.
@@ -22,29 +24,6 @@ result<std::uint32_t> checked_u32(std::size_t value, const char* field_name) {
                      std::string{field_name} + " exceeds public metadata limits"};
     }
     return static_cast<std::uint32_t>(value);
-}
-
-bool is_supported_writer_source_format(DXGI_FORMAT format) noexcept {
-    switch (static_cast<std::uint32_t>(format)) {
-        case 28U:  // R8G8B8A8_UNORM
-        case 71U:  // BC1_UNORM
-        case 72U:  // BC1_UNORM_SRGB
-        case 77U:  // BC3_UNORM
-        case 80U:  // BC4_UNORM
-        case 83U:  // BC5_UNORM
-        case 84U:  // BC5_SNORM
-        case 95U:  // BC6H_UF16
-        case 96U:  // BC6H_SF16
-        case 98U:  // BC7_UNORM
-        case 99U:  // BC7_UNORM_SRGB
-        case 29U:  // R8G8B8A8_UNORM_SRGB
-        case 87U:  // B8G8R8A8_UNORM
-        case 61U:  // R8_UNORM
-        case 31U:  // R8G8B8A8_SNORM
-            return true;
-        default:
-            return false;
-    }
 }
 
 /// Rejects DDS shapes the BA2 DX10 writer cannot round-trip without changing
@@ -150,7 +129,7 @@ result<dds_source_analysis> analyze_dds_source(std::span<const std::byte> dds_by
     if (!shape) {
         return shape.error();
     }
-    if (!is_supported_writer_source_format(metadata.format)) {
+    if (!is_supported_dxgi_format(static_cast<std::uint32_t>(metadata.format))) {
         return error{error_code::format_error,
                      "DDS source format is unsupported by the BA2 DX10 writer"};
     }
