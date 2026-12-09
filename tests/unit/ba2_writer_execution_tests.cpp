@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "support/dds_test_helpers.hpp"
+
 #include <libbsa/libbsa.hpp>
 
 #include "texture/directxtex_analyzer.hpp"
@@ -165,20 +167,6 @@ dx10_case make_dx10_case(const nlohmann::json& manifest, std::string_view id) {
             std::move(source.value())};
 }
 
-void require_subresources_match(std::span<const libbsa::texture::dds_source_subresource> actual,
-                                std::span<const libbsa::texture::dds_source_subresource> expected) {
-    REQUIRE_FALSE(expected.empty());
-    REQUIRE(actual.size() == expected.size());
-    for (std::size_t index = 0; index < expected.size(); ++index) {
-        INFO("subresource index: " << index);
-        CHECK(actual[index].array_index == expected[index].array_index);
-        CHECK(actual[index].face_index == expected[index].face_index);
-        CHECK(actual[index].mip == expected[index].mip);
-        CHECK_FALSE(actual[index].bytes.empty());
-        CHECK(actual[index].bytes == expected[index].bytes);
-    }
-}
-
 void add_dx10_sources(libbsa::ba2_dx10_writer& writer, std::span<const dx10_case> entries) {
     for (const auto& entry : entries) {
         REQUIRE(writer.add_file(entry.archive_path, entry.source_path.string()).has_value());
@@ -245,8 +233,10 @@ void require_dx10_outputs_match(const std::filesystem::path& serial_output,
         REQUIRE(parallel_dds.has_value());
         CHECK(serial_dds.value().metadata.dxgi_format == entry.source.metadata.dxgi_format);
         CHECK(parallel_dds.value().metadata.dxgi_format == entry.source.metadata.dxgi_format);
-        require_subresources_match(serial_dds.value().subresources, entry.source.subresources);
-        require_subresources_match(parallel_dds.value().subresources, entry.source.subresources);
+        libbsa::tests::require_subresources_match(serial_dds.value().subresources,
+                                                  entry.source.subresources);
+        libbsa::tests::require_subresources_match(parallel_dds.value().subresources,
+                                                  entry.source.subresources);
     }
 }
 

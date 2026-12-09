@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "support/dds_test_helpers.hpp"
 #include "support/private_temp_root.hpp"
 
 #include <detail/bethesda_hash.hpp>
@@ -473,26 +474,12 @@ void require_metadata_matches_source(const libbsa::texture_metadata& texture,
     CHECK(texture.is_cubemap == source.metadata.is_cubemap);
 }
 
-void require_subresources_match(std::span<const libbsa::texture::dds_source_subresource> actual,
-                                std::span<const libbsa::texture::dds_source_subresource> expected) {
-    REQUIRE_FALSE(expected.empty());
-    REQUIRE(actual.size() == expected.size());
-    for (std::size_t index = 0; index < expected.size(); ++index) {
-        INFO("subresource index: " << index);
-        CHECK(actual[index].array_index == expected[index].array_index);
-        CHECK(actual[index].face_index == expected[index].face_index);
-        CHECK(actual[index].mip == expected[index].mip);
-        CHECK_FALSE(actual[index].bytes.empty());
-        CHECK(actual[index].bytes == expected[index].bytes);
-    }
-}
-
 void require_extracted_matches_source(std::span<const std::byte> dds_bytes,
                                       const libbsa::texture::dds_source_analysis& source) {
     auto extracted = libbsa::texture::analyze_dds_source(dds_bytes);
     REQUIRE(extracted.has_value());
     require_metadata_matches_source(extracted.value().metadata, source);
-    require_subresources_match(extracted.value().subresources, source.subresources);
+    libbsa::tests::require_subresources_match(extracted.value().subresources, source.subresources);
 }
 
 void require_reader_backed_entry(const libbsa::archive_reader& reader,

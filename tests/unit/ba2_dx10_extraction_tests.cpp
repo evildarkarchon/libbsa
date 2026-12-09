@@ -185,8 +185,8 @@ void require_payload_matches_validated_manifest_order(std::span<const std::byte>
     REQUIRE(payload_offset == extracted.size());
 }
 
-void require_directxtex_metadata_matches_manifest(std::span<const std::byte> dds_bytes,
-                                                  const nlohmann::json& expected) {
+void require_analyzed_metadata_matches_manifest(std::span<const std::byte> dds_bytes,
+                                                const nlohmann::json& expected) {
     auto metadata = libbsa::texture::analyze_dds_metadata(dds_bytes);
     REQUIRE(metadata.has_value());
 
@@ -306,7 +306,7 @@ TEST_CASE("ba2_dx10_directxtex validates reconstructed DDS metadata",
         for (const auto& expected : manifest.at("entries")) {
             auto bytes = opened.value().extract_bytes(expected.at("path").get<std::string>());
             REQUIRE(bytes.has_value());
-            require_directxtex_metadata_matches_manifest(bytes.value(), expected);
+            require_analyzed_metadata_matches_manifest(bytes.value(), expected);
             const auto& public_metadata = expected.at("expected_public_texture_metadata");
             if (public_metadata.at("is_cubemap").get<bool>()) {
                 REQUIRE(public_metadata.at("array_size").get<std::uint32_t>() == 1U);
