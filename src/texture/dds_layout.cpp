@@ -194,8 +194,8 @@ void append_chunks_for_ranges(std::vector<planned_texture_chunk>& chunks,
 /// final chunk contains its remaining mips followed by all five other faces.
 /// Arithmetic failures remain format errors rather than relaxing size checks.
 result<bool> is_bsarch_cubemap_tail(const dds_texture_layout& layout,
-                                  std::span<const texture_chunk_metadata> chunks,
-                                  std::size_t index, std::uint64_t first_face_tail_size) {
+                                    std::span<const texture_chunk_metadata> chunks,
+                                    std::size_t index, std::uint64_t first_face_tail_size) {
     if (!layout.is_cubemap || layout.array_size != 1U || index + 1U != chunks.size()) {
         return false;
     }
@@ -204,8 +204,7 @@ result<bool> is_bsarch_cubemap_tail(const dds_texture_layout& layout,
         return false;
     }
     for (std::size_t preceding = 0; preceding < index; ++preceding) {
-        if (chunks[preceding].start_mip != preceding ||
-            chunks[preceding].end_mip != preceding) {
+        if (chunks[preceding].start_mip != preceding || chunks[preceding].end_mip != preceding) {
             return false;
         }
     }
@@ -241,6 +240,10 @@ result<void> write_zeroes(detail::binary_writer& writer, std::size_t count) {
 }
 
 }  // namespace
+
+bool is_supported_dxgi_format(std::uint32_t dxgi_format) noexcept {
+    return find_descriptor(dxgi_format) != nullptr;
+}
 
 result<std::uint64_t> mip_size_for_format(const dds_texture_layout& layout, std::uint32_t mip) {
     if (mip >= layout.mip_count) {
@@ -416,8 +419,8 @@ result<std::vector<logical_texture_segment>> validate_and_order_chunks(
                 return aggregate_tail.error();
             }
             if (aggregate_tail.value()) {
-                segments.push_back(logical_texture_segment{0U, 0U, chunk.start_mip,
-                                                           chunk.end_mip, source_chunk_index});
+                segments.push_back(logical_texture_segment{0U, 0U, chunk.start_mip, chunk.end_mip,
+                                                           source_chunk_index});
                 return segments;
             }
             return format_error("DDS layout chunk raw byte total does not match mip range");

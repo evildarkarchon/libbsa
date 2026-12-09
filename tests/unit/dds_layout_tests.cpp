@@ -155,10 +155,9 @@ TEST_CASE("dds_layout rejects malformed BSArch aggregate cubemap tails",
         REQUIRE_FALSE(result.has_value());
         CHECK(result.error().code == libbsa::error_code::format_error);
     }
-    for (const auto& chunks : std::array{
-             std::array{chunk(0, 0, 32), chunk(0, 1, 208)},
-             std::array{chunk(0, 0, 32), chunk(1, 1, 207)},
-             std::array{chunk(0, 1, 240), chunk(0, 1, 40)}}) {
+    for (const auto& chunks : std::array{std::array{chunk(0, 0, 32), chunk(0, 1, 208)},
+                                         std::array{chunk(0, 0, 32), chunk(1, 1, 207)},
+                                         std::array{chunk(0, 1, 240), chunk(0, 1, 40)}}) {
         const auto result = libbsa::texture::validate_and_order_chunks(layout, chunks);
         REQUIRE_FALSE(result.has_value());
     }
@@ -226,6 +225,71 @@ TEST_CASE("dds_layout computes locked DX10 mip byte sizes", "[unit][dds_layout]"
 
         REQUIRE(size.has_value());
         CHECK(size.value() == test_case.expected_bytes);
+    }
+}
+
+TEST_CASE("dds_layout reports supported and unsupported DXGI format IDs", "[unit][dds_layout]") {
+    static_assert(noexcept(libbsa::texture::is_supported_dxgi_format(0U)));
+
+    constexpr std::array supported_formats{
+        28U,  // DXGI_FORMAT_R8G8B8A8_UNORM
+        29U,  // DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
+        31U,  // DXGI_FORMAT_R8G8B8A8_SNORM
+        61U,  // DXGI_FORMAT_R8_UNORM
+        71U,  // DXGI_FORMAT_BC1_UNORM
+        72U,  // DXGI_FORMAT_BC1_UNORM_SRGB
+        77U,  // DXGI_FORMAT_BC3_UNORM
+        80U,  // DXGI_FORMAT_BC4_UNORM
+        83U,  // DXGI_FORMAT_BC5_UNORM
+        84U,  // DXGI_FORMAT_BC5_SNORM
+        87U,  // DXGI_FORMAT_B8G8R8A8_UNORM
+        95U,  // DXGI_FORMAT_BC6H_UF16
+        96U,  // DXGI_FORMAT_BC6H_SF16
+        98U,  // DXGI_FORMAT_BC7_UNORM
+        99U,  // DXGI_FORMAT_BC7_UNORM_SRGB
+    };
+
+    for (const auto format : supported_formats) {
+        CAPTURE(format);
+        CHECK(libbsa::texture::is_supported_dxgi_format(format));
+        const libbsa::texture::dds_texture_layout layout{
+            .width = 4U,
+            .height = 4U,
+            .mip_count = 1U,
+            .dxgi_format = format,
+            .array_size = 1U,
+            .is_cubemap = false,
+        };
+        CHECK(libbsa::texture::mip_size_for_format(layout, 0U).has_value());
+    }
+
+    constexpr std::array unsupported_formats{
+        0U,    // DXGI_FORMAT_UNKNOWN
+        2U,    // DXGI_FORMAT_R32G32B32A32_FLOAT
+        10U,   // DXGI_FORMAT_R16G16B16A16_FLOAT
+        11U,   // DXGI_FORMAT_R16G16B16A16_UNORM
+        65U,   // DXGI_FORMAT_A8_UNORM
+        74U,   // DXGI_FORMAT_BC2_UNORM
+        78U,   // DXGI_FORMAT_BC3_UNORM_SRGB
+        88U,   // DXGI_FORMAT_B8G8R8X8_UNORM
+        999U,  // Unknown out-of-range ID
+        std::numeric_limits<std::uint32_t>::max(),
+    };
+
+    for (const auto format : unsupported_formats) {
+        CAPTURE(format);
+        CHECK_FALSE(libbsa::texture::is_supported_dxgi_format(format));
+        const libbsa::texture::dds_texture_layout layout{
+            .width = 4U,
+            .height = 4U,
+            .mip_count = 1U,
+            .dxgi_format = format,
+            .array_size = 1U,
+            .is_cubemap = false,
+        };
+        const auto size = libbsa::texture::mip_size_for_format(layout, 0U);
+        REQUIRE_FALSE(size.has_value());
+        CHECK(size.error().code == libbsa::error_code::format_error);
     }
 }
 
