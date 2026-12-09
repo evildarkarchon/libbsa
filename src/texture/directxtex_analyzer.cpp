@@ -140,13 +140,14 @@ result<dds_source_analysis> analyze_dds_source(std::span<const std::byte> dds_by
 
     dds_source_analysis analysis{};
     analysis.metadata = translated.value();
-    analysis.dds_bytes.assign(dds_bytes.begin(), dds_bytes.end());
 
     const DirectX::Image* images = image.GetImages();
     const auto image_count = image.GetImageCount();
     if (images == nullptr || image_count == 0U) {
         return error{error_code::format_error, "DDS source has no image payloads"};
     }
+
+    analysis.subresources.reserve(image_count);
 
     const std::uint32_t faces_per_array = metadata.IsCubemap() ? 6U : 1U;
     for (std::size_t index = 0; index < image_count; ++index) {
@@ -165,8 +166,6 @@ result<dds_source_analysis> analyze_dds_source(std::span<const std::byte> dds_by
         // D-03 requires writer-owned snapshots: callers may delete or mutate the
         // source DDS after add. Copying here avoids storing DirectX-owned pointers
         // or borrowing caller file bytes across phases.
-        analysis.image_payload_bytes.insert(analysis.image_payload_bytes.end(), copied.begin(),
-                                            copied.end());
         analysis.subresources.push_back(
             dds_source_subresource{array_index, face_index, mip, std::move(copied)});
     }

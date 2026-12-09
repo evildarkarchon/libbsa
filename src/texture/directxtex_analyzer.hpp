@@ -33,16 +33,14 @@ struct dds_source_subresource {
     std::vector<std::byte> bytes;
 };
 
-/// Validated DDS source bytes and metadata captured for BA2 DX10 writer
-/// add-time state.
+/// Validated DDS source metadata and copied subresources captured for BA2 DX10
+/// writer add-time state.
 ///
-/// `dds_bytes` preserves the caller-provided host file bytes, while
-/// `image_payload_bytes` and `subresources` copy validated image memory so
-/// later source-file mutations cannot affect archive output planning.
+/// `metadata` holds the translated libbsa texture metadata, while
+/// `subresources` copies validated image memory so later source-file mutations
+/// cannot affect archive output planning.
 struct dds_source_analysis {
     texture_metadata metadata;
-    std::vector<std::byte> dds_bytes;
-    std::vector<std::byte> image_payload_bytes;
     std::vector<dds_source_subresource> subresources;
 };
 

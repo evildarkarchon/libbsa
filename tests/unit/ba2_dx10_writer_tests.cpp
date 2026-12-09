@@ -419,9 +419,10 @@ void require_analyzes_valid_source_case(const nlohmann::json& source_case) {
     CHECK(analysis.value().metadata.array_size ==
           source_case.at("array_size").get<std::uint32_t>());
     CHECK(analysis.value().metadata.is_cubemap == source_case.at("is_cubemap").get<bool>());
-    CHECK_FALSE(analysis.value().dds_bytes.empty());
-    CHECK_FALSE(analysis.value().image_payload_bytes.empty());
-    CHECK_FALSE(analysis.value().subresources.empty());
+    REQUIRE_FALSE(analysis.value().subresources.empty());
+    for (const auto& subresource : analysis.value().subresources) {
+        CHECK_FALSE(subresource.bytes.empty());
+    }
 }
 
 const nlohmann::json& valid_source_case(const nlohmann::json& manifest, std::string_view id) {
@@ -472,12 +473,26 @@ void require_metadata_matches_source(const libbsa::texture_metadata& texture,
     CHECK(texture.is_cubemap == source.metadata.is_cubemap);
 }
 
+void require_subresources_match(std::span<const libbsa::texture::dds_source_subresource> actual,
+                                std::span<const libbsa::texture::dds_source_subresource> expected) {
+    REQUIRE_FALSE(expected.empty());
+    REQUIRE(actual.size() == expected.size());
+    for (std::size_t index = 0; index < expected.size(); ++index) {
+        INFO("subresource index: " << index);
+        CHECK(actual[index].array_index == expected[index].array_index);
+        CHECK(actual[index].face_index == expected[index].face_index);
+        CHECK(actual[index].mip == expected[index].mip);
+        CHECK_FALSE(actual[index].bytes.empty());
+        CHECK(actual[index].bytes == expected[index].bytes);
+    }
+}
+
 void require_extracted_matches_source(std::span<const std::byte> dds_bytes,
                                       const libbsa::texture::dds_source_analysis& source) {
     auto extracted = libbsa::texture::analyze_dds_source(dds_bytes);
     REQUIRE(extracted.has_value());
     require_metadata_matches_source(extracted.value().metadata, source);
-    CHECK(extracted.value().image_payload_bytes == source.image_payload_bytes);
+    require_subresources_match(extracted.value().subresources, source.subresources);
 }
 
 void require_reader_backed_entry(const libbsa::archive_reader& reader,
@@ -1054,13 +1069,10 @@ TEST_CASE("BA2 DX10 writer snapshot directory names are unpredictable",
     CHECK(suffixes.front() != suffixes.back());
     // A counter-derived name differs only in its final digits. Require the two
     // suffixes to diverge somewhere other than the very end.
-    const auto shared_prefix =
-        static_cast<std::size_t>(std::distance(suffixes.front().begin(),
-                                               std::mismatch(suffixes.front().begin(),
-                                                             suffixes.front().end(),
-                                                             suffixes.back().begin(),
-                                                             suffixes.back().end())
-                                                   .first));
+    const auto shared_prefix = static_cast<std::size_t>(std::distance(
+        suffixes.front().begin(), std::mismatch(suffixes.front().begin(), suffixes.front().end(),
+                                                suffixes.back().begin(), suffixes.back().end())
+                                      .first));
     INFO("snapshot suffixes: " << suffixes.front() << " and " << suffixes.back());
     CHECK(shared_prefix < suffixes.front().size() / 2U);
 
