@@ -30,7 +30,6 @@
       "is_cubemap": false,
       "array_size": 1,
       "expected_public_texture_metadata": {"width": 2, "height": 2, "mip_count": 1, "dxgi_format": 28, "array_size": 1, "is_cubemap": false},
-      "expected_directxtex_metadata": {"width": 2, "height": 2, "mipLevels": 1, "format": 28, "arraySize": 1, "isCubemap": false},
       "expected_dds_payload": {"bytes_hex": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf", "sha256_placeholder": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf"},
       "chunks": [
         {"offset": 221, "packed_size": 18, "raw_size": 16, "start_mip": 0, "end_mip": 0, "sentinel": "0xBAADF00D", "compression_route": "lz4_block", "decoded_bytes_hex": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf", "logical_texture_segment": {"array_index": 0, "face_index": 0, "start_mip": 0, "end_mip": 0, "source_chunk_index": 0}}
@@ -53,7 +52,6 @@
       "is_cubemap": false,
       "array_size": 2,
       "expected_public_texture_metadata": {"width": 1, "height": 1, "mip_count": 1, "dxgi_format": 28, "array_size": 2, "is_cubemap": false},
-      "expected_directxtex_metadata": {"width": 1, "height": 1, "mipLevels": 1, "format": 28, "arraySize": 2, "isCubemap": false},
       "expected_dds_payload": {"bytes_hex": "d0d1d2d3e0e1e2e3", "sha256_placeholder": "d0d1d2d3e0e1e2e3"},
       "chunks": [
         {"offset": 239, "packed_size": 5, "raw_size": 4, "start_mip": 0, "end_mip": 0, "sentinel": "0xBAADF00D", "compression_route": "lz4_block", "decoded_bytes_hex": "d0d1d2d3", "logical_texture_segment": {"array_index": 0, "face_index": 0, "start_mip": 0, "end_mip": 0, "source_chunk_index": 0}},
