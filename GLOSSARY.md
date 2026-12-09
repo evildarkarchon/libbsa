@@ -44,8 +44,12 @@ _Avoid_: overlap check, span collision, payload aliasing
 A resolved description of a TES4-family BSA format member: its version and version-dependent layout, compression, embedded-name, and file-classification semantics. The same profile applies whether an archive is being read or written.
 _Avoid_: TES4 mode, TES4 target behavior, raw version checks
 
+**Host File Observation**:
+A single read-only observation of a host file that fixes its observed byte size and excludes concurrent writers and deletion until the observation ends. Archive opening, payload extraction, and writer input reads each establish their own observation rather than holding one across separate operations.
+_Avoid_: File session, file handle wrapper, locked read
+
 **BSA Archive Opening**:
-A coherent observation that resolves one TES3 or TES4-family BSA archive's header and materializes its metadata while the observed host archive remains stable. The observation ends when metadata materialization completes; later payload extraction is a separate observation.
+A single **Host File Observation** that resolves one TES3 or TES4-family BSA archive's header and materializes its metadata. The observation ends when metadata materialization completes; later payload extraction is a separate **Host File Observation**.
 _Avoid_: BSA detection pass, BSA parser dispatch
 
 **BA2 Profile**:
@@ -61,7 +65,7 @@ The validated fixed-header facts belonging to one BA2 archive, including its res
 _Avoid_: Detected BA2 format, BA2 header info
 
 **BA2 Archive Opening**:
-A coherent observation that resolves one BA2 archive's header and materializes its metadata while the observed host archive remains stable.
+A single **Host File Observation** that resolves one BA2 archive's header and materializes its metadata. The observation ends when metadata materialization completes; later payload extraction is a separate **Host File Observation**.
 _Avoid_: BA2 detection pass, BA2 parser dispatch
 
 **BA2 Metadata Materialization**:

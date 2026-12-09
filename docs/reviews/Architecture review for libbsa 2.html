@@ -1,0 +1,876 @@
+<!DOCTYPE html>
+<!-- saved from url=(0082)file:///C:/Users/evild/AppData/Local/Temp/architecture-review-20261208-200319.html -->
+<html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Architecture review for libbsa</title>
+    <script src="./Architecture review for libbsa 2_files/saved_resource"></script>
+    <script type="module">
+      import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+      mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose" });
+    </script>
+    <style>
+      /* Custom rules for dashed seams, leakage accents, and deep module weight. */
+      .seam { stroke-dasharray: 4 4; }
+      .leak { stroke: #dc2626; }
+      .deep { background: linear-gradient(135deg, #0f172a, #1e293b); }
+      .mermaid-box {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 320px;
+      }
+      .mermaid-box pre.mermaid {
+        margin: 0;
+        width: 100%;
+        display: flex;
+        justify-content: center;
+      }
+      .mermaid-box svg {
+        max-height: 304px;
+        max-width: 100%;
+        height: auto;
+      }
+    </style>
+  <style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.pointer-events-none{pointer-events:none}.absolute{position:absolute}.relative{position:relative}.inset-0{inset:0px}.mx-auto{margin-left:auto;margin-right:auto}.my-1{margin-top:0.25rem;margin-bottom:0.25rem}.my-2\.5{margin-top:0.625rem;margin-bottom:0.625rem}.mb-1\.5{margin-bottom:0.375rem}.mb-3{margin-bottom:0.75rem}.mr-2{margin-right:0.5rem}.mt-0\.5{margin-top:0.125rem}.mt-2{margin-top:0.5rem}.inline-block{display:inline-block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.h-11{height:2.75rem}.h-12{height:3rem}.h-3\.5{height:0.875rem}.h-\[106px\]{height:106px}.h-\[116px\]{height:116px}.h-\[118px\]{height:118px}.h-\[154px\]{height:154px}.h-\[320px\]{height:320px}.h-\[36px\]{height:36px}.h-\[44px\]{height:44px}.h-full{height:100%}.min-h-\[205px\]{min-height:205px}.w-5{width:1.25rem}.w-full{width:100%}.max-w-3xl{max-width:48rem}.max-w-5xl{max-width:64rem}.max-w-xs{max-width:20rem}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.-translate-x-1\/2{--tw-translate-x:-50%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.list-inside{list-style-position:inside}.list-disc{list-style-type:disc}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-end{align-items:flex-end}.items-center{align-items:center}.items-baseline{align-items:baseline}.justify-end{justify-content:flex-end}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.gap-6{gap:1.5rem}.gap-x-3{column-gap:0.75rem}.gap-x-6{column-gap:1.5rem}.gap-y-1{row-gap:0.25rem}.gap-y-2{row-gap:0.5rem}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-10 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(2.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(2.5rem * var(--tw-space-y-reverse))}.space-y-12 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(3rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(3rem * var(--tw-space-y-reverse))}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-6 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.5rem * var(--tw-space-y-reverse))}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rounded{border-radius:0.25rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-md{border-radius:0.375rem}.rounded-sm{border-radius:0.125rem}.rounded-xl{border-radius:0.75rem}.rounded-b{border-bottom-right-radius:0.25rem;border-bottom-left-radius:0.25rem}.rounded-b-lg{border-bottom-right-radius:0.5rem;border-bottom-left-radius:0.5rem}.rounded-r{border-top-right-radius:0.25rem;border-bottom-right-radius:0.25rem}.rounded-t{border-top-left-radius:0.25rem;border-top-right-radius:0.25rem}.rounded-t-lg{border-top-left-radius:0.5rem;border-top-right-radius:0.5rem}.border{border-width:1px}.border-2{border-width:2px}.border-b{border-bottom-width:1px}.border-l-4{border-left-width:4px}.border-t{border-top-width:1px}.border-t-0{border-top-width:0px}.border-t-2{border-top-width:2px}.border-dashed{border-style:dashed}.border-amber-200{--tw-border-opacity:1;border-color:rgb(253 230 138 / var(--tw-border-opacity, 1))}.border-amber-400{--tw-border-opacity:1;border-color:rgb(251 191 36 / var(--tw-border-opacity, 1))}.border-emerald-200{--tw-border-opacity:1;border-color:rgb(167 243 208 / var(--tw-border-opacity, 1))}.border-emerald-700{--tw-border-opacity:1;border-color:rgb(4 120 87 / var(--tw-border-opacity, 1))}.border-red-200{--tw-border-opacity:1;border-color:rgb(254 202 202 / var(--tw-border-opacity, 1))}.border-red-300{--tw-border-opacity:1;border-color:rgb(252 165 165 / var(--tw-border-opacity, 1))}.border-red-400{--tw-border-opacity:1;border-color:rgb(248 113 113 / var(--tw-border-opacity, 1))}.border-red-500{--tw-border-opacity:1;border-color:rgb(239 68 68 / var(--tw-border-opacity, 1))}.border-red-600{--tw-border-opacity:1;border-color:rgb(220 38 38 / var(--tw-border-opacity, 1))}.border-slate-200{--tw-border-opacity:1;border-color:rgb(226 232 240 / var(--tw-border-opacity, 1))}.border-slate-300{--tw-border-opacity:1;border-color:rgb(203 213 225 / var(--tw-border-opacity, 1))}.border-slate-400{--tw-border-opacity:1;border-color:rgb(148 163 184 / var(--tw-border-opacity, 1))}.border-slate-500{--tw-border-opacity:1;border-color:rgb(100 116 139 / var(--tw-border-opacity, 1))}.border-slate-600{--tw-border-opacity:1;border-color:rgb(71 85 105 / var(--tw-border-opacity, 1))}.border-slate-700{--tw-border-opacity:1;border-color:rgb(51 65 85 / var(--tw-border-opacity, 1))}.border-slate-900{--tw-border-opacity:1;border-color:rgb(15 23 42 / var(--tw-border-opacity, 1))}.border-stone-100{--tw-border-opacity:1;border-color:rgb(245 245 244 / var(--tw-border-opacity, 1))}.border-stone-200{--tw-border-opacity:1;border-color:rgb(231 229 228 / var(--tw-border-opacity, 1))}.border-white\/15{border-color:rgb(255 255 255 / 0.15)}.bg-amber-100{--tw-bg-opacity:1;background-color:rgb(254 243 199 / var(--tw-bg-opacity, 1))}.bg-amber-100\/90{background-color:rgb(254 243 199 / 0.9)}.bg-emerald-100{--tw-bg-opacity:1;background-color:rgb(209 250 229 / var(--tw-bg-opacity, 1))}.bg-emerald-50{--tw-bg-opacity:1;background-color:rgb(236 253 245 / var(--tw-bg-opacity, 1))}.bg-emerald-500{--tw-bg-opacity:1;background-color:rgb(16 185 129 / var(--tw-bg-opacity, 1))}.bg-red-100\/90{background-color:rgb(254 226 226 / 0.9)}.bg-red-50{--tw-bg-opacity:1;background-color:rgb(254 242 242 / var(--tw-bg-opacity, 1))}.bg-red-50\/50{background-color:rgb(254 242 242 / 0.5)}.bg-red-50\/60{background-color:rgb(254 242 242 / 0.6)}.bg-red-50\/70{background-color:rgb(254 242 242 / 0.7)}.bg-slate-200{--tw-bg-opacity:1;background-color:rgb(226 232 240 / var(--tw-bg-opacity, 1))}.bg-slate-500{--tw-bg-opacity:1;background-color:rgb(100 116 139 / var(--tw-bg-opacity, 1))}.bg-slate-600{--tw-bg-opacity:1;background-color:rgb(71 85 105 / var(--tw-bg-opacity, 1))}.bg-slate-700{--tw-bg-opacity:1;background-color:rgb(51 65 85 / var(--tw-bg-opacity, 1))}.bg-stone-100{--tw-bg-opacity:1;background-color:rgb(245 245 244 / var(--tw-bg-opacity, 1))}.bg-stone-50{--tw-bg-opacity:1;background-color:rgb(250 250 249 / var(--tw-bg-opacity, 1))}.bg-stone-50\/70{background-color:rgb(250 250 249 / 0.7)}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.bg-white\/10{background-color:rgb(255 255 255 / 0.1)}.p-2\.5{padding:0.625rem}.p-3{padding:0.75rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.p-6{padding:1.5rem}.p-8{padding:2rem}.px-1{padding-left:0.25rem;padding-right:0.25rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}.px-4{padding-left:1rem;padding-right:1rem}.px-5{padding-left:1.25rem;padding-right:1.25rem}.px-6{padding-left:1.5rem;padding-right:1.5rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-12{padding-top:3rem;padding-bottom:3rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-4{padding-top:1rem;padding-bottom:1rem}.pb-6{padding-bottom:1.5rem}.pt-1{padding-top:0.25rem}.pt-2{padding-top:0.5rem}.pt-3{padding-top:0.75rem}.text-center{text-align:center}.font-mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}.font-sans{font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"}.font-serif{font-family:ui-serif, Georgia, Cambria, "Times New Roman", Times, serif}.text-2xl{font-size:1.5rem;line-height:2rem}.text-3xl{font-size:1.875rem;line-height:2.25rem}.text-\[10px\]{font-size:10px}.text-\[11px\]{font-size:11px}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xs{font-size:0.75rem;line-height:1rem}.font-medium{font-weight:500}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.leading-relaxed{line-height:1.625}.leading-snug{line-height:1.375}.leading-tight{line-height:1.25}.tracking-tight{letter-spacing:-0.025em}.tracking-wider{letter-spacing:0.05em}.text-amber-800{--tw-text-opacity:1;color:rgb(146 64 14 / var(--tw-text-opacity, 1))}.text-amber-900{--tw-text-opacity:1;color:rgb(120 53 15 / var(--tw-text-opacity, 1))}.text-amber-950{--tw-text-opacity:1;color:rgb(69 26 3 / var(--tw-text-opacity, 1))}.text-emerald-300{--tw-text-opacity:1;color:rgb(110 231 183 / var(--tw-text-opacity, 1))}.text-emerald-700{--tw-text-opacity:1;color:rgb(4 120 87 / var(--tw-text-opacity, 1))}.text-emerald-800{--tw-text-opacity:1;color:rgb(6 95 70 / var(--tw-text-opacity, 1))}.text-emerald-900{--tw-text-opacity:1;color:rgb(6 78 59 / var(--tw-text-opacity, 1))}.text-red-600{--tw-text-opacity:1;color:rgb(220 38 38 / var(--tw-text-opacity, 1))}.text-red-700{--tw-text-opacity:1;color:rgb(185 28 28 / var(--tw-text-opacity, 1))}.text-red-800{--tw-text-opacity:1;color:rgb(153 27 27 / var(--tw-text-opacity, 1))}.text-red-900{--tw-text-opacity:1;color:rgb(127 29 29 / var(--tw-text-opacity, 1))}.text-red-950{--tw-text-opacity:1;color:rgb(69 10 10 / var(--tw-text-opacity, 1))}.text-slate-100{--tw-text-opacity:1;color:rgb(241 245 249 / var(--tw-text-opacity, 1))}.text-slate-200{--tw-text-opacity:1;color:rgb(226 232 240 / var(--tw-text-opacity, 1))}.text-slate-300{--tw-text-opacity:1;color:rgb(203 213 225 / var(--tw-text-opacity, 1))}.text-slate-400{--tw-text-opacity:1;color:rgb(148 163 184 / var(--tw-text-opacity, 1))}.text-slate-500{--tw-text-opacity:1;color:rgb(100 116 139 / var(--tw-text-opacity, 1))}.text-slate-600{--tw-text-opacity:1;color:rgb(71 85 105 / var(--tw-text-opacity, 1))}.text-slate-700{--tw-text-opacity:1;color:rgb(51 65 85 / var(--tw-text-opacity, 1))}.text-slate-800{--tw-text-opacity:1;color:rgb(30 41 59 / var(--tw-text-opacity, 1))}.text-slate-900{--tw-text-opacity:1;color:rgb(15 23 42 / var(--tw-text-opacity, 1))}.text-slate-950{--tw-text-opacity:1;color:rgb(2 6 23 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.antialiased{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.transition-colors{transition-property:color, background-color, border-color, fill, stroke, -webkit-text-decoration-color;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, -webkit-text-decoration-color;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.hover\:bg-emerald-400:hover{--tw-bg-opacity:1;background-color:rgb(52 211 153 / var(--tw-bg-opacity, 1))}@media (min-width: 768px){.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.md\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.md\:flex-row{flex-direction:row}.md\:items-center{align-items:center}.md\:justify-between{justify-content:space-between}.md\:p-8{padding:2rem}.md\:text-3xl{font-size:1.875rem;line-height:2.25rem}.md\:text-4xl{font-size:2.25rem;line-height:2.5rem}.md\:text-base{font-size:1rem;line-height:1.5rem}}</style></head>
+  <body class="bg-stone-50 text-slate-900 font-sans antialiased">
+    <main class="max-w-5xl mx-auto px-6 py-12 space-y-12">
+      <!-- Header -->
+      <header class="border-b border-stone-200 pb-6 space-y-4">
+        <div class="flex flex-wrap items-baseline justify-between gap-4">
+          <h1 class="font-serif text-3xl md:text-4xl font-semibold tracking-tight text-slate-900">
+            Architecture review: <span class="font-mono text-2xl md:text-3xl text-emerald-800">libbsa</span>
+          </h1>
+          <time datetime="2026-12-08" class="font-mono text-sm text-slate-500">2026-12-08</time>
+        </div>
+        <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-600" aria-label="Diagram legend">
+          <span class="inline-flex items-center gap-2">
+            <span class="inline-block w-5 h-3.5 rounded-sm border border-slate-400 bg-white"></span>
+            <span>module</span>
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <svg width="24" height="10" viewBox="0 0 24 10" aria-hidden="true">
+              <line x1="0" y1="5" x2="24" y2="5" stroke="#64748b" stroke-width="1.5" class="seam"></line>
+            </svg>
+            <span>seam</span>
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <svg width="26" height="12" viewBox="0 0 26 12" aria-hidden="true">
+              <defs>
+                <marker id="legend-leak-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"></path>
+                </marker>
+              </defs>
+              <line x1="1" y1="6" x2="22" y2="6" stroke-width="1.75" class="leak" marker-end="url(#legend-leak-arrow)"></line>
+            </svg>
+            <span>leakage</span>
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <span class="inline-block w-5 h-3.5 rounded-sm border-2 border-slate-900 deep"></span>
+            <span>deep module</span>
+          </span>
+        </div>
+      </header>
+
+      <!-- Candidates -->
+      <section id="candidates" class="space-y-10">
+        <!-- Candidate 1: Cross-section -->
+        <article id="candidate-1" class="bg-white rounded-xl border border-stone-200 shadow-sm p-6 md:p-8 space-y-6">
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <h2 class="font-serif text-2xl font-semibold text-slate-900">
+                <span class="font-mono text-sm text-slate-400 mr-2">01</span>Unify host-file and payload-streaming I/O behind one stable session module
+              </h2>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800 border border-emerald-200">Strong</span>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-stone-100 text-slate-700 border border-stone-200">local-substitutable</span>
+              </div>
+            </div>
+            <div class="font-mono text-sm text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
+              <span>src/detail/host_file.hpp</span>
+              <span>src/detail/host_file.cpp</span>
+              <span>src/detail/host_file_path.hpp</span>
+              <span>src/detail/host_file_path.cpp</span>
+              <span>src/detail/payload_stream.hpp</span>
+              <span>src/detail/payload_stream.cpp</span>
+              <span>src/detail/parser_primitives.hpp</span>
+              <span>src/detail/parser_primitives.cpp</span>
+              <span>src/archive.cpp</span>
+            </div>
+          </div>
+
+          <!-- Before / After: Cross-section -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs uppercase tracking-wider font-semibold text-slate-500">Before</span>
+                <span class="text-xs text-red-600 font-medium">5 overlapping bands · 4× seek/EOF</span>
+              </div>
+              <div class="h-[320px] flex flex-col justify-between">
+                <div class="space-y-2">
+                  <div class="h-12 border-l-4 border-red-600 bg-red-50/70 border border-red-200 rounded-r px-3 flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-semibold text-slate-900">archive_reader::open</span>
+                    <span class="text-[11px] font-mono text-red-700">sniffs 36B + reopens</span>
+                  </div>
+                  <div class="h-12 border-l-4 border-slate-400 bg-white border border-slate-200 rounded-r px-3 flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-semibold text-slate-800">host_file legacy overloads</span>
+                    <span class="text-[11px] font-mono text-slate-500">12 overloads · 7 unused</span>
+                  </div>
+                  <div class="h-11 border-l-4 border-slate-400 bg-white border border-slate-200 rounded-r px-3 flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-semibold text-slate-800">host_file_path</span>
+                    <span class="text-[11px] font-mono text-slate-500">6 one-line pass-throughs</span>
+                  </div>
+                  <div class="h-12 border-l-4 border-red-500 bg-red-50/50 border border-dashed border-red-300 rounded-r px-3 flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-semibold text-red-900">parser_primitives</span>
+                    <span class="text-[11px] font-mono text-red-700">0 prod callers · dup EOF</span>
+                  </div>
+                  <div class="h-12 border-l-4 border-red-500 bg-red-50/50 border border-dashed border-red-300 rounded-r px-3 flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-semibold text-red-900">payload_stream</span>
+                    <span class="text-[11px] font-mono text-red-700">0 prod callers · dup EOF</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2 rounded border border-red-200 bg-red-50 px-3 py-1.5 text-[11px] text-red-700">
+                  <svg width="20" height="10" viewBox="0 0 20 10" class="shrink-0" aria-hidden="true">
+                    <defs>
+                      <marker id="c1-leak" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"></path>
+                      </marker>
+                    </defs>
+                    <line x1="0" y1="5" x2="16" y2="5" stroke-width="1.75" class="leak" marker-end="url(#c1-leak)"></line>
+                  </svg>
+                  <span class="font-mono">std::ifstream</span>
+                  <span>seek / read / EOF duplicated across 4 modules</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs uppercase tracking-wider font-semibold text-emerald-700">After</span>
+                <span class="text-xs text-slate-500 font-medium">1 deep host-file session</span>
+              </div>
+              <div class="h-[320px] flex flex-col justify-between gap-3">
+                <div class="grid grid-cols-3 gap-2">
+                  <div class="rounded border border-slate-300 bg-white px-2 py-2 text-center">
+                    <div class="text-xs uppercase tracking-wider font-semibold text-slate-800">archive_reader</div>
+                    <div class="text-[11px] text-slate-500">single open</div>
+                  </div>
+                  <div class="rounded border border-slate-300 bg-white px-2 py-2 text-center">
+                    <div class="text-xs uppercase tracking-wider font-semibold text-slate-800">BSA / BA2</div>
+                    <div class="text-[11px] text-slate-500">Archive Opening</div>
+                  </div>
+                  <div class="rounded border border-slate-300 bg-white px-2 py-2 text-center">
+                    <div class="text-xs uppercase tracking-wider font-semibold text-slate-800">codecs</div>
+                    <div class="text-[11px] text-slate-500">range stream</div>
+                  </div>
+                </div>
+
+                <div class="flex items-center gap-2">
+                  <div class="flex-1 border-t-2 border-dashed border-slate-400"></div>
+                  <span class="text-xs uppercase tracking-wider text-slate-500 font-medium">one host-file seam</span>
+                  <div class="flex-1 border-t-2 border-dashed border-slate-400"></div>
+                </div>
+
+                <div class="deep rounded-lg border-2 border-slate-900 p-5 text-white flex-1 flex flex-col justify-between">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs uppercase tracking-wider font-semibold text-emerald-300">stable_host_file_session</span>
+                    <span class="text-[11px] font-mono text-slate-300">deep module</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2 text-xs text-slate-200">
+                    <div class="rounded bg-white/10 border border-white/15 px-3 py-2">
+                      <div class="uppercase tracking-wider text-[11px] text-slate-300">Single Handle</div>
+                      <div class="font-mono text-[11px] text-slate-400">FILE_SHARE_READ</div>
+                    </div>
+                    <div class="rounded bg-white/10 border border-white/15 px-3 py-2">
+                      <div class="uppercase tracking-wider text-[11px] text-slate-300">Path Resolution</div>
+                      <div class="font-mono text-[11px] text-slate-400">internalized</div>
+                    </div>
+                    <div class="rounded bg-white/10 border border-white/15 px-3 py-2">
+                      <div class="uppercase tracking-wider text-[11px] text-slate-300">Bounded Range I/O</div>
+                      <div class="font-mono text-[11px] text-slate-400">streaming chunks</div>
+                    </div>
+                    <div class="rounded bg-white/10 border border-white/15 px-3 py-2">
+                      <div class="uppercase tracking-wider text-[11px] text-slate-300">Error Path</div>
+                      <div class="font-mono text-[11px] text-slate-400">one seek / EOF check</div>
+                    </div>
+                  </div>
+                  <div class="text-[11px] text-slate-400 font-mono">
+                    Deleted: 12 legacy overloads, payload_stream, parser_primitives read seam
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2 border-t border-stone-100 text-sm">
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Problem</h3>
+              <p class="text-slate-700 leading-relaxed">
+                Host-file reading splits across <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">stable_host_file_session</code>, 12 legacy <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">std::ifstream</code> overloads, and zero-caller <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">payload_stream</code> and <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">parser_primitives</code> seams that duplicate seek, read, and EOF checks four times and cause <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">archive_reader::open</code> to open every archive twice.
+              </p>
+            </div>
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Solution</h3>
+              <p class="text-slate-700 leading-relaxed">
+                Fold host-path resolution and bounded range streaming into one stable host-file module, migrate remaining <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">std::ifstream</code> readers onto it, and delete the legacy overloads and dead seams.
+              </p>
+            </div>
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Wins</h3>
+              <ul class="space-y-1 text-slate-700 list-disc list-inside">
+                <li>Locality: one host-file I/O implementation</li>
+                <li>Leverage: stable FILE_SHARE_READ across extraction</li>
+                <li>Delete 12 overloads and dead seams</li>
+                <li>Tests cross one host-file interface</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- Candidate 2: Hand-built Boxes-and-arrows -->
+        <article id="candidate-2" class="bg-white rounded-xl border border-stone-200 shadow-sm p-6 md:p-8 space-y-6">
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <h2 class="font-serif text-2xl font-semibold text-slate-900">
+                <span class="font-mono text-sm text-slate-400 mr-2">02</span>Consolidate DXGI texture format policy and tighten the DDS analysis seam
+              </h2>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800 border border-emerald-200">Strong</span>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-stone-100 text-slate-700 border border-stone-200">in-process</span>
+              </div>
+            </div>
+            <div class="font-mono text-sm text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
+              <span>src/texture/directxtex_analyzer.hpp</span>
+              <span>src/texture/directxtex_analyzer.cpp</span>
+              <span>src/texture/dds_layout.hpp</span>
+              <span>src/texture/dds_layout.cpp</span>
+              <span>src/formats/ba2/ba2_dx10_snapshot_builder.cpp</span>
+              <span>src/formats/ba2/ba2_profile.hpp</span>
+              <span>src/formats/ba2/ba2_profile.cpp</span>
+            </div>
+          </div>
+
+          <!-- Before / After: Hand-built boxes-and-arrows -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs uppercase tracking-wider font-semibold text-slate-500">Before</span>
+                <span class="text-xs text-red-600 font-medium">3× DXGI tables · leaky seam</span>
+              </div>
+              <div class="relative h-[320px] w-full">
+                <!-- Inline SVG arrows -->
+                <svg class="pointer-events-none absolute inset-0 w-full h-full" aria-hidden="true">
+                  <defs>
+                    <marker id="c2-red-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"></path>
+                    </marker>
+                    <marker id="c2-slate-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"></path>
+                    </marker>
+                  </defs>
+                  <!-- Duplicate DXGI link between dds_layout and directxtex_analyzer -->
+                  <line x1="47%" y1="42" x2="52%" y2="42" stroke-width="1.75" class="leak seam" marker-end="url(#c2-red-arrow)"></line>
+                  <!-- Duplicate DXGI link down to snapshot_builder -->
+                  <line x1="24%" y1="76" x2="24%" y2="119" stroke-width="1.75" class="leak seam" marker-end="url(#c2-red-arrow)"></line>
+                  <!-- DirectXTex leaks raw arraySize + unused buffers into dds_source_analysis -->
+                  <line x1="76%" y1="76" x2="76%" y2="119" stroke-width="1.75" class="leak" marker-end="url(#c2-red-arrow)"></line>
+                  <!-- dds_source_analysis to snapshot_builder -->
+                  <line x1="53%" y1="159" x2="48%" y2="159" stroke="#64748b" stroke-width="1.5" marker-end="url(#c2-slate-arrow)"></line>
+                  <!-- snapshot_builder to ba2_dx10_writer -->
+                  <line x1="24%" y1="196" x2="24%" y2="241" stroke="#64748b" stroke-width="1.5" marker-end="url(#c2-slate-arrow)"></line>
+                  <!-- test-only buffer leakage to writer tests -->
+                  <line x1="76%" y1="196" x2="76%" y2="241" stroke-width="1.75" class="leak" marker-end="url(#c2-red-arrow)"></line>
+                </svg>
+
+                <!-- Row 1 -->
+                <div class="absolute rounded-md border border-slate-300 bg-white px-2.5 py-2 flex flex-col justify-center" style="top: 8px; left: 1%; width: 46%; height: 68px;">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-slate-900">dds_layout</div>
+                  <div class="text-[11px] font-mono text-red-700 mt-0.5">15 DXGI IDs (copy 1)</div>
+                </div>
+                <div class="absolute rounded-md border border-slate-300 bg-white px-2.5 py-2 flex flex-col justify-center" style="top: 8px; left: 53%; width: 46%; height: 68px;">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-slate-900">directxtex_analyzer</div>
+                  <div class="text-[11px] font-mono text-red-700 mt-0.5">15 DXGI IDs (copy 2)</div>
+                </div>
+
+                <!-- Gap 1 annotations -->
+                <span class="absolute -translate-x-1/2 rounded bg-red-50 border border-red-200 px-1.5 py-0.5 text-[10px] font-mono text-red-700" style="top: 88px; left: 24%;">dup table</span>
+                <span class="absolute -translate-x-1/2 rounded bg-red-50 border border-red-200 px-1.5 py-0.5 text-[10px] font-mono text-red-700" style="top: 88px; left: 76%;">arraySize 6 vs 1</span>
+
+                <!-- Row 2 -->
+                <div class="absolute rounded-md border border-slate-300 bg-white px-2.5 py-2 flex flex-col justify-center" style="top: 122px; left: 1%; width: 46%; height: 74px;">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-slate-900 leading-tight">ba2_dx10_snapshot</div>
+                  <div class="text-[11px] font-mono text-red-700 mt-0.5">7 Starfield IDs (copy 3)</div>
+                </div>
+                <div class="absolute rounded-md border border-dashed border-red-400 bg-red-50/50 px-2.5 py-2 flex flex-col justify-center" style="top: 122px; left: 53%; width: 46%; height: 74px;">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-red-900 leading-tight">dds_source_analysis</div>
+                  <div class="text-[11px] font-mono text-red-700 mt-0.5">+2 unused byte buffers</div>
+                </div>
+
+                <!-- Gap 2 annotation -->
+                <span class="absolute -translate-x-1/2 rounded bg-red-50 border border-red-200 px-1.5 py-0.5 text-[10px] font-mono text-red-700" style="top: 209px; left: 76%;">test-only buffers</span>
+
+                <!-- Row 3 -->
+                <div class="absolute rounded-md border border-slate-300 bg-white px-2.5 py-2 flex flex-col justify-center" style="top: 244px; left: 1%; width: 46%; height: 64px;">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-slate-900">ba2_dx10_writer</div>
+                  <div class="text-[11px] text-slate-500 mt-0.5">0 reads of test buffers</div>
+                </div>
+                <div class="absolute rounded-md border border-dashed border-slate-400 bg-white px-2.5 py-2 flex flex-col justify-center" style="top: 244px; left: 53%; width: 46%; height: 64px;">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-slate-800">writer tests</div>
+                  <div class="text-[11px] text-red-700 mt-0.5">sole buffer readers</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs uppercase tracking-wider font-semibold text-emerald-700">After</span>
+                <span class="text-xs text-slate-500 font-medium">1 DXGI table · BA2 Profile policy</span>
+              </div>
+              <div class="relative h-[320px] w-full">
+                <!-- Inline SVG arrows -->
+                <svg class="pointer-events-none absolute inset-0 w-full h-full" aria-hidden="true">
+                  <defs>
+                    <marker id="c2-dark-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f172a"></path>
+                    </marker>
+                  </defs>
+                  <!-- directxtex_analyzer -> dds_layout -->
+                  <line x1="24.5%" y1="74" x2="24.5%" y2="111" stroke="#0f172a" stroke-width="1.5" marker-end="url(#c2-dark-arrow)"></line>
+                  <!-- BA2 Profile -> dds_layout -->
+                  <line x1="53%" y1="166" x2="47.5%" y2="166" stroke="#0f172a" stroke-width="1.5" marker-end="url(#c2-dark-arrow)"></line>
+                  <!-- dds_layout -> snapshot_builder & tests -->
+                  <line x1="24.5%" y1="218" x2="24.5%" y2="251" stroke="#0f172a" stroke-width="1.5" marker-end="url(#c2-dark-arrow)"></line>
+                  <!-- BA2 Profile -> snapshot_builder & tests -->
+                  <line x1="75.5%" y1="218" x2="75.5%" y2="251" stroke="#0f172a" stroke-width="1.5" marker-end="url(#c2-dark-arrow)"></line>
+                </svg>
+
+                <!-- Row 1: Tightened DirectXTex adapter -->
+                <div class="absolute rounded-md border border-slate-300 bg-white px-3.5 py-2.5 flex flex-col justify-center" style="top: 10px; left: 2%; width: 96%; height: 64px;">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs uppercase tracking-wider font-semibold text-slate-900">directxtex_analyzer</span>
+                    <span class="text-[11px] font-mono text-emerald-700">tightened seam</span>
+                  </div>
+                  <div class="text-[11px] text-slate-600 mt-0.5">Unified cubemap count translation · test-only byte buffers dropped</div>
+                </div>
+
+                <!-- Row 2: Two deep authorities -->
+                <div class="deep absolute rounded-lg border-2 border-slate-900 px-3.5 py-3 text-white flex flex-col justify-between" style="top: 114px; left: 2%; width: 45%; height: 104px;">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-emerald-300">dds_layout</div>
+                  <div class="text-[11px] text-slate-200 leading-snug">Single DXGI format descriptor table &amp; mip geometry</div>
+                  <div class="text-[10px] font-mono text-slate-400">deep module</div>
+                </div>
+                <div class="deep absolute rounded-lg border-2 border-slate-900 px-3.5 py-3 text-white flex flex-col justify-between" style="top: 114px; left: 53%; width: 45%; height: 104px;">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-emerald-300">BA2 Profile</div>
+                  <div class="text-[11px] text-slate-200 leading-snug">Target format policy for FO4 and Starfield DX10</div>
+                  <div class="text-[10px] font-mono text-slate-400">deep module</div>
+                </div>
+
+                <!-- Row 3: Consumers -->
+                <div class="absolute rounded-md border border-dashed border-slate-400 bg-white px-3.5 py-2 flex flex-col justify-center" style="top: 254px; left: 2%; width: 96%; height: 56px;">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-slate-900">ba2_dx10_snapshot_builder &amp; tests</div>
+                  <div class="text-[11px] text-slate-500 mt-0.5">Crosses one DXGI and BA2 Profile seam · zero duplicate switches</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2 border-t border-stone-100 text-sm">
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Problem</h3>
+              <p class="text-slate-700 leading-relaxed">
+                DXGI format eligibility is triplicated across texture and BA2 modules while <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">directxtex_analyzer</code> leaks DirectXTex's cubemap face count and allocates two unused full-texture byte buffers solely for tests.
+              </p>
+            </div>
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Solution</h3>
+              <p class="text-slate-700 leading-relaxed">
+                Make <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">dds_layout</code> the single DXGI format descriptor authority, move BA2 DX10 target format validation onto <strong>BA2 Profile</strong>, unify cubemap metadata translation, and drop the test-only byte buffers from <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">dds_source_analysis</code>.
+              </p>
+            </div>
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Wins</h3>
+              <ul class="space-y-1 text-slate-700 list-disc list-inside">
+                <li>Locality: one DXGI format table</li>
+                <li>Seam stops leaking DirectXTex face counts</li>
+                <li>Shrink interface by dropping test buffers</li>
+                <li>Leverage: BA2 Profile owns texture policy</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- Candidate 3: Mass diagram -->
+        <article id="candidate-3" class="bg-white rounded-xl border border-stone-200 shadow-sm p-6 md:p-8 space-y-6">
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <h2 class="font-serif text-2xl font-semibold text-slate-900">
+                <span class="font-mono text-sm text-slate-400 mr-2">03</span>Collapse TES4 BSA metadata materialization into one deep module
+              </h2>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800 border border-emerald-200">Strong</span>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-stone-100 text-slate-700 border border-stone-200">local-substitutable</span>
+              </div>
+            </div>
+            <div class="font-mono text-sm text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
+              <span>src/formats/bsa/tes4_bsa_parser.hpp</span>
+              <span>src/formats/bsa/tes4_bsa_parser.cpp</span>
+              <span>src/formats/bsa/tes4_bsa_table.hpp</span>
+              <span>src/formats/bsa/tes4_bsa_table.cpp</span>
+              <span>src/formats/bsa/tes4_bsa_payload_descriptor.hpp</span>
+              <span>src/formats/bsa/tes4_bsa_payload_descriptor.cpp</span>
+              <span>tests/unit/tes4_bsa_parser_seam_tests.cpp</span>
+            </div>
+          </div>
+
+          <!-- Before / After: Mass diagram -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs uppercase tracking-wider font-semibold text-slate-500">Before</span>
+                <span class="text-xs text-red-600 font-medium">tall interfaces · thin implementations</span>
+              </div>
+              <div class="h-[320px] flex flex-col justify-between">
+                <!-- Duplicate validation arrow spanning parser & table -->
+                <div class="flex items-center gap-2 rounded border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700">
+                  <svg width="24" height="10" viewBox="0 0 24 10" class="shrink-0" aria-hidden="true">
+                    <defs>
+                      <marker id="c3-leak-l" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                        <path d="M 10 1 L 0 5 L 10 9 z" fill="#dc2626"></path>
+                      </marker>
+                      <marker id="c3-leak-r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"></path>
+                      </marker>
+                    </defs>
+                    <line x1="4" y1="5" x2="20" y2="5" stroke-width="1.5" class="leak" marker-start="url(#c3-leak-l)" marker-end="url(#c3-leak-r)"></line>
+                  </svg>
+                  <span>parser &amp; table both parse 36B header + bounds</span>
+                </div>
+
+                <!-- 3 Mass columns -->
+                <div class="grid grid-cols-3 gap-2.5 items-end flex-1 pt-3">
+                  <!-- parser -->
+                  <div class="flex flex-col">
+                    <div class="rounded-t border border-slate-400 bg-slate-200 px-2 py-1.5 text-center h-[36px] flex flex-col justify-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-slate-800">iface · 15L</span>
+                    </div>
+                    <div class="border-t border-dashed border-slate-500"></div>
+                    <div class="rounded-b border border-t-0 border-slate-700 bg-slate-700 text-white px-2 py-2 h-[154px] flex flex-col justify-between">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-slate-200">tes4_bsa_parser</span>
+                      <span class="text-[10px] text-slate-300 leading-tight">orchestrates + 3L lambda adapter</span>
+                      <span class="text-[10px] font-mono text-slate-400">impl</span>
+                    </div>
+                  </div>
+
+                  <!-- table -->
+                  <div class="flex flex-col">
+                    <div class="rounded-t border border-amber-400 bg-amber-100/90 px-2 py-2 text-center h-[106px] flex flex-col justify-between">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-amber-950">iface · 106L</span>
+                      <span class="text-[10px] font-mono text-red-700 leading-tight">dead folder_records for seam tests</span>
+                      <span class="text-[10px] text-amber-900">raw_table structs</span>
+                    </div>
+                    <div class="border-t border-dashed border-slate-500"></div>
+                    <div class="rounded-b border border-t-0 border-slate-600 bg-slate-600 text-white px-2 py-2 h-[116px] flex flex-col justify-between">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-slate-200">tes4_bsa_table</span>
+                      <span class="text-[10px] text-slate-300 leading-tight">re-validates header + bounds</span>
+                      <span class="text-[10px] font-mono text-slate-400">impl</span>
+                    </div>
+                  </div>
+
+                  <!-- payload_descriptor -->
+                  <div class="flex flex-col">
+                    <div class="rounded-t border border-red-400 bg-red-100/90 px-2 py-2 text-center h-[118px] flex flex-col justify-between">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-red-950">iface · 89L</span>
+                      <span class="text-[10px] font-mono text-red-800 leading-tight">PayloadReader template</span>
+                      <span class="text-[10px] text-red-700">1 adapter · shallow</span>
+                    </div>
+                    <div class="border-t border-dashed border-slate-500"></div>
+                    <div class="rounded-b border border-t-0 border-slate-500 bg-slate-500 text-white px-2 py-1.5 h-[44px] flex flex-col justify-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-slate-100 truncate">descriptor</span>
+                      <span class="text-[10px] font-mono text-slate-200">impl · 31L</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs uppercase tracking-wider font-semibold text-emerald-700">After</span>
+                <span class="text-xs text-slate-500 font-medium">small interface · deep implementation</span>
+              </div>
+              <div class="h-[320px] flex flex-col justify-between">
+                <div class="text-center text-xs uppercase tracking-wider text-slate-500 pt-1">
+                  BSA Archive Opening callers &amp; tests
+                </div>
+                <div class="max-w-xs mx-auto w-full flex-1 flex flex-col justify-end pt-3">
+                  <!-- Small Interface -->
+                  <div class="rounded-t-lg border-2 border-emerald-700 bg-emerald-50 px-4 py-2.5 text-center">
+                    <div class="text-xs uppercase tracking-wider font-semibold text-emerald-900">interface · 15L</div>
+                    <div class="text-[11px] font-mono text-emerald-800 mt-0.5">materialize_tes4_bsa_archive</div>
+                  </div>
+                  <!-- Seam -->
+                  <div class="border-t-2 border-dashed border-slate-400"></div>
+                  <!-- Deep Implementation -->
+                  <div class="deep rounded-b-lg border-2 border-t-0 border-slate-900 px-4 py-4 text-white flex-1 flex flex-col justify-between min-h-[205px]">
+                    <div class="flex items-center justify-between">
+                      <span class="text-xs uppercase tracking-wider font-semibold text-emerald-300">tes4_bsa_parser</span>
+                      <span class="text-[11px] font-mono text-slate-300">deep module</span>
+                    </div>
+                    <div class="space-y-2 text-xs text-slate-200">
+                      <div class="rounded bg-white/10 border border-white/15 px-3 py-1.5">Single 36B header &amp; bound validation</div>
+                      <div class="rounded bg-white/10 border border-white/15 px-3 py-1.5">Folder &amp; file table decoding</div>
+                      <div class="rounded bg-white/10 border border-white/15 px-3 py-1.5">Embedded-name prefix &amp; payload descriptors</div>
+                      <div class="rounded bg-white/10 border border-white/15 px-3 py-1.5">Incremental Payload Span Exclusivity</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2 border-t border-stone-100 text-sm">
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Problem</h3>
+              <p class="text-slate-700 leading-relaxed">
+                TES4 metadata materialization splits one parsing concept across three single-caller modules with a single-adapter <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">PayloadReader</code> template, duplicated header and bound validation across seams, and a dead <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">folder_records</code> field retained only for seam tests.
+              </p>
+            </div>
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Solution</h3>
+              <p class="text-slate-700 leading-relaxed">
+                Fold <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">tes4_bsa_table</code> and <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">tes4_bsa_payload_descriptor</code> behind <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">tes4_bsa_parser</code>'s single <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">materialize_tes4_bsa_archive</code> interface, removing the <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">PayloadReader</code> template and migrating seam tests onto <strong>BSA Archive Opening</strong>.
+              </p>
+            </div>
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Wins</h3>
+              <ul class="space-y-1 text-slate-700 list-disc list-inside">
+                <li>Locality: header, table, prefix logic united</li>
+                <li>Delete 2 shallow internal seams</li>
+                <li>Remove single-adapter PayloadReader template</li>
+                <li>Tests hit BSA Archive Opening interface</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- Candidate 4: Call-graph collapse -->
+        <article id="candidate-4" class="bg-white rounded-xl border border-stone-200 shadow-sm p-6 md:p-8 space-y-6">
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <h2 class="font-serif text-2xl font-semibold text-slate-900">
+                <span class="font-mono text-sm text-slate-400 mr-2">04</span>Collapse the fragmented BA2 DX10 preparation cluster into one deep module
+              </h2>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800 border border-emerald-200">Strong</span>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-stone-100 text-slate-700 border border-stone-200">local-substitutable</span>
+              </div>
+            </div>
+            <div class="font-mono text-sm text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
+              <span>src/formats/ba2/ba2_dx10_prepare.hpp</span>
+              <span>src/formats/ba2/ba2_dx10_prepare.cpp</span>
+              <span>src/formats/ba2/ba2_dx10_snapshot_builder.hpp</span>
+              <span>src/formats/ba2/ba2_dx10_snapshot_builder.cpp</span>
+              <span>src/formats/ba2/ba2_dx10_chunk_assembler.hpp</span>
+              <span>src/formats/ba2/ba2_dx10_chunk_assembler.cpp</span>
+              <span>src/formats/ba2/ba2_dx10_writer.cpp</span>
+            </div>
+          </div>
+
+          <!-- Before / After: Call-graph collapse -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs uppercase tracking-wider font-semibold text-slate-500">Before</span>
+                <span class="text-xs text-red-600 font-medium">4 bouncing modules · include cycle</span>
+              </div>
+              <div class="h-[320px] flex flex-col justify-between">
+                <!-- Outer caller box -->
+                <div class="rounded-lg border border-slate-300 bg-white p-3 flex-1 flex flex-col justify-between">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-semibold text-slate-900">ba2_dx10_writer</span>
+                    <span class="text-[11px] font-mono text-slate-500">root caller</span>
+                  </div>
+
+                  <!-- Nested prepare box -->
+                  <div class="rounded-md border border-dashed border-slate-400 bg-stone-50 p-2.5 mt-2 flex-1 flex flex-col justify-between">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-xs uppercase tracking-wider font-semibold text-slate-800">ba2_dx10_prepare</span>
+                      <span class="text-[10px] font-mono text-slate-500">90L · 1-line pass-through</span>
+                    </div>
+
+                    <!-- Two nested sub-modules -->
+                    <div class="grid grid-cols-2 gap-2.5 my-2.5 flex-1">
+                      <div class="rounded border border-red-300 bg-red-50/60 p-2.5 flex flex-col justify-between">
+                        <div class="text-xs uppercase tracking-wider font-semibold text-red-950 leading-tight">snapshot_builder</div>
+                        <div class="space-y-1 text-[10px] font-mono text-red-700">
+                          <div>dup header decls</div>
+                          <div>split snapshot dir</div>
+                        </div>
+                      </div>
+                      <div class="rounded border border-red-300 bg-red-50/60 p-2.5 flex flex-col justify-between">
+                        <div class="text-xs uppercase tracking-wider font-semibold text-red-950 leading-tight">chunk_assembler</div>
+                        <div class="space-y-1 text-[10px] font-mono text-red-700">
+                          <div>dead (void)options</div>
+                          <div>0 prod callers</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Circular include + leakage bar -->
+                    <div class="flex items-center gap-2 rounded border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700">
+                      <svg width="26" height="12" viewBox="0 0 26 12" class="shrink-0" aria-hidden="true">
+                        <defs>
+                          <marker id="c4-leak-l" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                            <path d="M 10 1 L 0 5 L 10 9 z" fill="#dc2626"></path>
+                          </marker>
+                          <marker id="c4-leak-r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                            <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"></path>
+                          </marker>
+                        </defs>
+                        <line x1="4" y1="6" x2="22" y2="6" stroke-width="1.5" class="leak" marker-start="url(#c4-leak-l)" marker-end="url(#c4-leak-r)"></line>
+                      </svg>
+                      <span class="font-mono text-[10px]">cycle: prepare ↔ chunk_assembler · dup decls</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs uppercase tracking-wider font-semibold text-emerald-700">After</span>
+                <span class="text-xs text-slate-500 font-medium">collapsed deep module</span>
+              </div>
+              <div class="h-[320px] flex flex-col justify-between gap-3">
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div class="rounded border border-slate-300 bg-white px-3 py-2 text-center">
+                    <div class="text-xs uppercase tracking-wider font-semibold text-slate-900">ba2_dx10_writer</div>
+                  </div>
+                  <div class="rounded border border-slate-300 bg-white px-3 py-2 text-center">
+                    <div class="text-xs uppercase tracking-wider font-semibold text-slate-800">preparation tests</div>
+                  </div>
+                </div>
+
+                <div class="flex items-center gap-2">
+                  <div class="flex-1 border-t-2 border-dashed border-slate-400"></div>
+                  <span class="text-xs uppercase tracking-wider text-slate-500 font-medium">seam matching ba2_gnrl_prepare</span>
+                  <div class="flex-1 border-t-2 border-dashed border-slate-400"></div>
+                </div>
+
+                <!-- Collapsed deep module with faded internal steps -->
+                <div class="deep rounded-lg border-2 border-slate-900 p-4 text-white flex-1 flex flex-col justify-between">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-semibold text-emerald-300">ba2_dx10_prepare</span>
+                    <span class="text-[11px] font-mono text-slate-300">deep module</span>
+                  </div>
+                  <div class="space-y-2 my-1">
+                    <div class="rounded bg-white/10 border border-white/15 px-3 py-2">
+                      <div class="text-[11px] uppercase tracking-wider text-slate-300">snapshot directory &amp; staging</div>
+                      <div class="text-[10px] font-mono text-slate-400">internal step · single owner</div>
+                    </div>
+                    <div class="rounded bg-white/10 border border-white/15 px-3 py-2">
+                      <div class="text-[11px] uppercase tracking-wider text-slate-300">entry &amp; texture validation</div>
+                      <div class="text-[10px] font-mono text-slate-400">internal step · no dup decls</div>
+                    </div>
+                    <div class="rounded bg-white/10 border border-white/15 px-3 py-2">
+                      <div class="text-[11px] uppercase tracking-wider text-slate-300">mip chunk assembly</div>
+                      <div class="text-[10px] font-mono text-slate-400">internal step · no dead options param</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2 border-t border-stone-100 text-sm">
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Problem</h3>
+              <p class="text-slate-700 leading-relaxed">
+                One BA2 DX10 staging and chunk-preparation concept bounces across four module pairs with duplicate header declarations, a circular include, a dead <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">options</code> parameter exposed only for tests, and split snapshot-directory ownership.
+              </p>
+            </div>
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Solution</h3>
+              <p class="text-slate-700 leading-relaxed">
+                Merge snapshot creation, entry validation, and chunk assembly into one deep BA2 DX10 preparation module behind a single seam matching <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">ba2_gnrl_prepare</code>, replacing internal chunk-helper tests with tests at the preparation or writer interface.
+              </p>
+            </div>
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Wins</h3>
+              <ul class="space-y-1 text-slate-700 list-disc list-inside">
+                <li>Locality: snapshot and chunk logic united</li>
+                <li>Leverage: one preparation interface matching GNRL</li>
+                <li>Delete 2 shallow headers and cycle</li>
+                <li>Tests cross one preparation interface</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- Candidate 5: Mermaid sequenceDiagram -->
+        <article id="candidate-5" class="bg-white rounded-xl border border-stone-200 shadow-sm p-6 md:p-8 space-y-6">
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <h2 class="font-serif text-2xl font-semibold text-slate-900">
+                <span class="font-mono text-sm text-slate-400 mr-2">05</span>Collapse TES4 BSA writer's single-caller stage seams
+              </h2>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800 border border-emerald-200">Strong</span>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-stone-100 text-slate-700 border border-stone-200">local-substitutable</span>
+              </div>
+            </div>
+            <div class="font-mono text-sm text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
+              <span>src/formats/bsa/tes4_bsa_writer.hpp</span>
+              <span>src/formats/bsa/tes4_bsa_writer.cpp</span>
+              <span>src/formats/bsa/tes4_bsa_prepare.hpp</span>
+              <span>src/formats/bsa/tes4_bsa_prepare.cpp</span>
+              <span>src/formats/bsa/tes4_bsa_layout.hpp</span>
+              <span>src/formats/bsa/tes4_bsa_layout.cpp</span>
+              <span>src/formats/bsa/tes4_bsa_serialize.hpp</span>
+              <span>src/formats/bsa/tes4_bsa_serialize.cpp</span>
+              <span>tests/unit/writer_stage_tests.cpp</span>
+            </div>
+          </div>
+
+          <!-- Before / After: Mermaid sequenceDiagram -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-stone-200 bg-white p-4 flex flex-col">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs uppercase tracking-wider font-semibold text-slate-500">Before</span>
+                <span class="text-xs text-red-600 font-medium">3 stage seams · 6 internal structs</span>
+              </div>
+              <div class="mermaid-box">
+                <pre class="mermaid" data-processed="true"><svg id="mermaid-1796789248227" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" style="max-width: 1136px;" viewBox="-50 -10 1136 617" role="graphics-document document" aria-roledescription="sequence"><rect x="535" y="387" fill="rgb(254, 242, 242)" width="437" height="124" class="rect"></rect><g><rect x="886" y="531" fill="#eaeaea" stroke="#666" width="150" height="65" name="T" rx="3" ry="3" class="actor actor-bottom"></rect><text x="961" y="563.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="961" dy="0">tests</tspan></text></g><g><rect x="671" y="531" fill="#eaeaea" stroke="#666" width="150" height="65" name="S" rx="3" ry="3" class="actor actor-bottom"></rect><text x="746" y="563.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="746" dy="0">serialize</tspan></text></g><g><rect x="471" y="531" fill="#eaeaea" stroke="#666" width="150" height="65" name="L" rx="3" ry="3" class="actor actor-bottom"></rect><text x="546" y="563.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="546" dy="0">layout</tspan></text></g><g><rect x="271" y="531" fill="#eaeaea" stroke="#666" width="150" height="65" name="P" rx="3" ry="3" class="actor actor-bottom"></rect><text x="346" y="563.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="346" dy="0">prepare</tspan></text></g><g><rect x="0" y="531" fill="#eaeaea" stroke="#666" width="150" height="65" name="W" rx="3" ry="3" class="actor actor-bottom"></rect><text x="75" y="563.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="75" dy="0">writer</tspan></text></g><g><line id="actor4" x1="961" y1="65" x2="961" y2="531" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="T" data-et="life-line" data-id="T"></line><g id="root-4" data-et="participant" data-type="participant" data-id="T"><rect x="886" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="T" rx="3" ry="3" class="actor actor-top"></rect><text x="961" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="961" dy="0">tests</tspan></text></g></g><g><line id="actor3" x1="746" y1="65" x2="746" y2="531" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="S" data-et="life-line" data-id="S"></line><g id="root-3" data-et="participant" data-type="participant" data-id="S"><rect x="671" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="S" rx="3" ry="3" class="actor actor-top"></rect><text x="746" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="746" dy="0">serialize</tspan></text></g></g><g><line id="actor2" x1="546" y1="65" x2="546" y2="531" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="L" data-et="life-line" data-id="L"></line><g id="root-2" data-et="participant" data-type="participant" data-id="L"><rect x="471" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="L" rx="3" ry="3" class="actor actor-top"></rect><text x="546" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="546" dy="0">layout</tspan></text></g></g><g><line id="actor1" x1="346" y1="65" x2="346" y2="531" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="P" data-et="life-line" data-id="P"></line><g id="root-1" data-et="participant" data-type="participant" data-id="P"><rect x="271" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="P" rx="3" ry="3" class="actor actor-top"></rect><text x="346" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="346" dy="0">prepare</tspan></text></g></g><g><line id="actor0" x1="75" y1="65" x2="75" y2="531" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="W" data-et="life-line" data-id="W"></line><g id="root-0" data-et="participant" data-type="participant" data-id="W"><rect x="0" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="W" rx="3" ry="3" class="actor actor-top"></rect><text x="75" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="75" dy="0">writer</tspan></text></g></g><style>#mermaid-1796789248227{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1796789248227 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1796789248227 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#mermaid-1796789248227 .error-icon{fill:#552222;}#mermaid-1796789248227 .error-text{fill:#552222;stroke:#552222;}#mermaid-1796789248227 .edge-thickness-normal{stroke-width:1px;}#mermaid-1796789248227 .edge-thickness-thick{stroke-width:3.5px;}#mermaid-1796789248227 .edge-pattern-solid{stroke-dasharray:0;}#mermaid-1796789248227 .edge-thickness-invisible{stroke-width:0;fill:none;}#mermaid-1796789248227 .edge-pattern-dashed{stroke-dasharray:3;}#mermaid-1796789248227 .edge-pattern-dotted{stroke-dasharray:2;}#mermaid-1796789248227 .marker{fill:#666;stroke:#666;}#mermaid-1796789248227 .marker.cross{stroke:#666;}#mermaid-1796789248227 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#mermaid-1796789248227 p{margin:0;}#mermaid-1796789248227 .actor{stroke:hsl(0, 0%, 83%);fill:#eee;stroke-width:1;}#mermaid-1796789248227 rect.actor.outer-path[data-look="neo"]{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248227 rect.note[data-look="neo"]{stroke:#999;fill:#666;filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248227 text.actor&gt;tspan{fill:#333;stroke:none;}#mermaid-1796789248227 .actor-line{stroke:hsl(0, 0%, 83%);}#mermaid-1796789248227 .innerArc{stroke-width:1.5;stroke-dasharray:none;}#mermaid-1796789248227 .messageLine0{stroke-width:1.5;stroke-dasharray:none;stroke:#333;}#mermaid-1796789248227 .messageLine1{stroke-width:1.5;stroke-dasharray:2,2;stroke:#333;}#mermaid-1796789248227 [id$="-arrowhead"] path{fill:#333;stroke:#333;}#mermaid-1796789248227 .sequenceNumber{fill:white;}#mermaid-1796789248227 [id$="-sequencenumber"]{fill:#333;}#mermaid-1796789248227 [id$="-crosshead"] path{fill:#333;stroke:#333;}#mermaid-1796789248227 .messageText{fill:#333;stroke:none;}#mermaid-1796789248227 .labelBox{stroke:hsl(0, 0%, 83%);fill:#eee;filter:none;}#mermaid-1796789248227 .labelText,#mermaid-1796789248227 .labelText&gt;tspan{fill:#333;stroke:none;}#mermaid-1796789248227 .loopText,#mermaid-1796789248227 .loopText&gt;tspan{fill:#333;stroke:none;}#mermaid-1796789248227 .sectionTitle,#mermaid-1796789248227 .sectionTitle&gt;tspan{fill:#333;stroke:none;}#mermaid-1796789248227 .loopLine{stroke-width:2px;stroke-dasharray:2,2;stroke:hsl(0, 0%, 83%);fill:hsl(0, 0%, 83%);}#mermaid-1796789248227 .note{stroke:#999;fill:#666;}#mermaid-1796789248227 .noteText,#mermaid-1796789248227 .noteText&gt;tspan{fill:#fff;stroke:none;font-weight:normal;}#mermaid-1796789248227 .activation0{fill:#f4f4f4;stroke:#666;}#mermaid-1796789248227 .activation1{fill:#f4f4f4;stroke:#666;}#mermaid-1796789248227 .activation2{fill:#f4f4f4;stroke:#666;}#mermaid-1796789248227 .actorPopupMenu{position:absolute;}#mermaid-1796789248227 .actorPopupMenuPanel{position:absolute;fill:#eee;box-shadow:0px 8px 16px 0px rgba(0,0,0,0.2);filter:drop-shadow(3px 5px 2px rgb(0 0 0 / 0.4));}#mermaid-1796789248227 .actor-man circle,#mermaid-1796789248227 line{fill:#eee;stroke-width:2px;}#mermaid-1796789248227 g rect.rect{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));stroke:#999;}#mermaid-1796789248227 .node .neo-node{stroke:#999;}#mermaid-1796789248227 [data-look="neo"].node rect,#mermaid-1796789248227 [data-look="neo"].cluster rect,#mermaid-1796789248227 [data-look="neo"].node polygon{stroke:url(#mermaid-1796789248227-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248227 [data-look="neo"].swimlane.cluster rect{filter:none;}#mermaid-1796789248227 [data-look="neo"].node path{stroke:url(#mermaid-1796789248227-gradient);stroke-width:1px;}#mermaid-1796789248227 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248227 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#mermaid-1796789248227 [data-look="neo"].node circle{stroke:url(#mermaid-1796789248227-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248227 [data-look="neo"].node circle .state-start{fill:#000000;}#mermaid-1796789248227 [data-look="neo"].icon-shape .icon{fill:url(#mermaid-1796789248227-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248227 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#mermaid-1796789248227-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248227 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}</style><g></g><defs><symbol id="mermaid-1796789248227-computer" width="24" height="24"><path transform="scale(.5)" d="M2 2v13h20v-13h-20zm18 11h-16v-9h16v9zm-10.228 6l.466-1h3.524l.467 1h-4.457zm14.228 3h-24l2-6h2.104l-1.33 4h18.45l-1.297-4h2.073l2 6zm-5-10h-14v-7h14v7z"></path></symbol></defs><defs><symbol id="mermaid-1796789248227-database" fill-rule="evenodd" clip-rule="evenodd"><path transform="scale(.5)" d="M12.258.001l.256.004.255.005.253.008.251.01.249.012.247.015.246.016.242.019.241.02.239.023.236.024.233.027.231.028.229.031.225.032.223.034.22.036.217.038.214.04.211.041.208.043.205.045.201.046.198.048.194.05.191.051.187.053.183.054.18.056.175.057.172.059.168.06.163.061.16.063.155.064.15.066.074.033.073.033.071.034.07.034.069.035.068.035.067.035.066.035.064.036.064.036.062.036.06.036.06.037.058.037.058.037.055.038.055.038.053.038.052.038.051.039.05.039.048.039.047.039.045.04.044.04.043.04.041.04.04.041.039.041.037.041.036.041.034.041.033.042.032.042.03.042.029.042.027.042.026.043.024.043.023.043.021.043.02.043.018.044.017.043.015.044.013.044.012.044.011.045.009.044.007.045.006.045.004.045.002.045.001.045v17l-.001.045-.002.045-.004.045-.006.045-.007.045-.009.044-.011.045-.012.044-.013.044-.015.044-.017.043-.018.044-.02.043-.021.043-.023.043-.024.043-.026.043-.027.042-.029.042-.03.042-.032.042-.033.042-.034.041-.036.041-.037.041-.039.041-.04.041-.041.04-.043.04-.044.04-.045.04-.047.039-.048.039-.05.039-.051.039-.052.038-.053.038-.055.038-.055.038-.058.037-.058.037-.06.037-.06.036-.062.036-.064.036-.064.036-.066.035-.067.035-.068.035-.069.035-.07.034-.071.034-.073.033-.074.033-.15.066-.155.064-.16.063-.163.061-.168.06-.172.059-.175.057-.18.056-.183.054-.187.053-.191.051-.194.05-.198.048-.201.046-.205.045-.208.043-.211.041-.214.04-.217.038-.22.036-.223.034-.225.032-.229.031-.231.028-.233.027-.236.024-.239.023-.241.02-.242.019-.246.016-.247.015-.249.012-.251.01-.253.008-.255.005-.256.004-.258.001-.258-.001-.256-.004-.255-.005-.253-.008-.251-.01-.249-.012-.247-.015-.245-.016-.243-.019-.241-.02-.238-.023-.236-.024-.234-.027-.231-.028-.228-.031-.226-.032-.223-.034-.22-.036-.217-.038-.214-.04-.211-.041-.208-.043-.204-.045-.201-.046-.198-.048-.195-.05-.19-.051-.187-.053-.184-.054-.179-.056-.176-.057-.172-.059-.167-.06-.164-.061-.159-.063-.155-.064-.151-.066-.074-.033-.072-.033-.072-.034-.07-.034-.069-.035-.068-.035-.067-.035-.066-.035-.064-.036-.063-.036-.062-.036-.061-.036-.06-.037-.058-.037-.057-.037-.056-.038-.055-.038-.053-.038-.052-.038-.051-.039-.049-.039-.049-.039-.046-.039-.046-.04-.044-.04-.043-.04-.041-.04-.04-.041-.039-.041-.037-.041-.036-.041-.034-.041-.033-.042-.032-.042-.03-.042-.029-.042-.027-.042-.026-.043-.024-.043-.023-.043-.021-.043-.02-.043-.018-.044-.017-.043-.015-.044-.013-.044-.012-.044-.011-.045-.009-.044-.007-.045-.006-.045-.004-.045-.002-.045-.001-.045v-17l.001-.045.002-.045.004-.045.006-.045.007-.045.009-.044.011-.045.012-.044.013-.044.015-.044.017-.043.018-.044.02-.043.021-.043.023-.043.024-.043.026-.043.027-.042.029-.042.03-.042.032-.042.033-.042.034-.041.036-.041.037-.041.039-.041.04-.041.041-.04.043-.04.044-.04.046-.04.046-.039.049-.039.049-.039.051-.039.052-.038.053-.038.055-.038.056-.038.057-.037.058-.037.06-.037.061-.036.062-.036.063-.036.064-.036.066-.035.067-.035.068-.035.069-.035.07-.034.072-.034.072-.033.074-.033.151-.066.155-.064.159-.063.164-.061.167-.06.172-.059.176-.057.179-.056.184-.054.187-.053.19-.051.195-.05.198-.048.201-.046.204-.045.208-.043.211-.041.214-.04.217-.038.22-.036.223-.034.226-.032.228-.031.231-.028.234-.027.236-.024.238-.023.241-.02.243-.019.245-.016.247-.015.249-.012.251-.01.253-.008.255-.005.256-.004.258-.001.258.001zm-9.258 20.499v.01l.001.021.003.021.004.022.005.021.006.022.007.022.009.023.01.022.011.023.012.023.013.023.015.023.016.024.017.023.018.024.019.024.021.024.022.025.023.024.024.025.052.049.056.05.061.051.066.051.07.051.075.051.079.052.084.052.088.052.092.052.097.052.102.051.105.052.11.052.114.051.119.051.123.051.127.05.131.05.135.05.139.048.144.049.147.047.152.047.155.047.16.045.163.045.167.043.171.043.176.041.178.041.183.039.187.039.19.037.194.035.197.035.202.033.204.031.209.03.212.029.216.027.219.025.222.024.226.021.23.02.233.018.236.016.24.015.243.012.246.01.249.008.253.005.256.004.259.001.26-.001.257-.004.254-.005.25-.008.247-.011.244-.012.241-.014.237-.016.233-.018.231-.021.226-.021.224-.024.22-.026.216-.027.212-.028.21-.031.205-.031.202-.034.198-.034.194-.036.191-.037.187-.039.183-.04.179-.04.175-.042.172-.043.168-.044.163-.045.16-.046.155-.046.152-.047.148-.048.143-.049.139-.049.136-.05.131-.05.126-.05.123-.051.118-.052.114-.051.11-.052.106-.052.101-.052.096-.052.092-.052.088-.053.083-.051.079-.052.074-.052.07-.051.065-.051.06-.051.056-.05.051-.05.023-.024.023-.025.021-.024.02-.024.019-.024.018-.024.017-.024.015-.023.014-.024.013-.023.012-.023.01-.023.01-.022.008-.022.006-.022.006-.022.004-.022.004-.021.001-.021.001-.021v-4.127l-.077.055-.08.053-.083.054-.085.053-.087.052-.09.052-.093.051-.095.05-.097.05-.1.049-.102.049-.105.048-.106.047-.109.047-.111.046-.114.045-.115.045-.118.044-.12.043-.122.042-.124.042-.126.041-.128.04-.13.04-.132.038-.134.038-.135.037-.138.037-.139.035-.142.035-.143.034-.144.033-.147.032-.148.031-.15.03-.151.03-.153.029-.154.027-.156.027-.158.026-.159.025-.161.024-.162.023-.163.022-.165.021-.166.02-.167.019-.169.018-.169.017-.171.016-.173.015-.173.014-.175.013-.175.012-.177.011-.178.01-.179.008-.179.008-.181.006-.182.005-.182.004-.184.003-.184.002h-.37l-.184-.002-.184-.003-.182-.004-.182-.005-.181-.006-.179-.008-.179-.008-.178-.01-.176-.011-.176-.012-.175-.013-.173-.014-.172-.015-.171-.016-.17-.017-.169-.018-.167-.019-.166-.02-.165-.021-.163-.022-.162-.023-.161-.024-.159-.025-.157-.026-.156-.027-.155-.027-.153-.029-.151-.03-.15-.03-.148-.031-.146-.032-.145-.033-.143-.034-.141-.035-.14-.035-.137-.037-.136-.037-.134-.038-.132-.038-.13-.04-.128-.04-.126-.041-.124-.042-.122-.042-.12-.044-.117-.043-.116-.045-.113-.045-.112-.046-.109-.047-.106-.047-.105-.048-.102-.049-.1-.049-.097-.05-.095-.05-.093-.052-.09-.051-.087-.052-.085-.053-.083-.054-.08-.054-.077-.054v4.127zm0-5.654v.011l.001.021.003.021.004.021.005.022.006.022.007.022.009.022.01.022.011.023.012.023.013.023.015.024.016.023.017.024.018.024.019.024.021.024.022.024.023.025.024.024.052.05.056.05.061.05.066.051.07.051.075.052.079.051.084.052.088.052.092.052.097.052.102.052.105.052.11.051.114.051.119.052.123.05.127.051.131.05.135.049.139.049.144.048.147.048.152.047.155.046.16.045.163.045.167.044.171.042.176.042.178.04.183.04.187.038.19.037.194.036.197.034.202.033.204.032.209.03.212.028.216.027.219.025.222.024.226.022.23.02.233.018.236.016.24.014.243.012.246.01.249.008.253.006.256.003.259.001.26-.001.257-.003.254-.006.25-.008.247-.01.244-.012.241-.015.237-.016.233-.018.231-.02.226-.022.224-.024.22-.025.216-.027.212-.029.21-.03.205-.032.202-.033.198-.035.194-.036.191-.037.187-.039.183-.039.179-.041.175-.042.172-.043.168-.044.163-.045.16-.045.155-.047.152-.047.148-.048.143-.048.139-.05.136-.049.131-.05.126-.051.123-.051.118-.051.114-.052.11-.052.106-.052.101-.052.096-.052.092-.052.088-.052.083-.052.079-.052.074-.051.07-.052.065-.051.06-.05.056-.051.051-.049.023-.025.023-.024.021-.025.02-.024.019-.024.018-.024.017-.024.015-.023.014-.023.013-.024.012-.022.01-.023.01-.023.008-.022.006-.022.006-.022.004-.021.004-.022.001-.021.001-.021v-4.139l-.077.054-.08.054-.083.054-.085.052-.087.053-.09.051-.093.051-.095.051-.097.05-.1.049-.102.049-.105.048-.106.047-.109.047-.111.046-.114.045-.115.044-.118.044-.12.044-.122.042-.124.042-.126.041-.128.04-.13.039-.132.039-.134.038-.135.037-.138.036-.139.036-.142.035-.143.033-.144.033-.147.033-.148.031-.15.03-.151.03-.153.028-.154.028-.156.027-.158.026-.159.025-.161.024-.162.023-.163.022-.165.021-.166.02-.167.019-.169.018-.169.017-.171.016-.173.015-.173.014-.175.013-.175.012-.177.011-.178.009-.179.009-.179.007-.181.007-.182.005-.182.004-.184.003-.184.002h-.37l-.184-.002-.184-.003-.182-.004-.182-.005-.181-.007-.179-.007-.179-.009-.178-.009-.176-.011-.176-.012-.175-.013-.173-.014-.172-.015-.171-.016-.17-.017-.169-.018-.167-.019-.166-.02-.165-.021-.163-.022-.162-.023-.161-.024-.159-.025-.157-.026-.156-.027-.155-.028-.153-.028-.151-.03-.15-.03-.148-.031-.146-.033-.145-.033-.143-.033-.141-.035-.14-.036-.137-.036-.136-.037-.134-.038-.132-.039-.13-.039-.128-.04-.126-.041-.124-.042-.122-.043-.12-.043-.117-.044-.116-.044-.113-.046-.112-.046-.109-.046-.106-.047-.105-.048-.102-.049-.1-.049-.097-.05-.095-.051-.093-.051-.09-.051-.087-.053-.085-.052-.083-.054-.08-.054-.077-.054v4.139zm0-5.666v.011l.001.02.003.022.004.021.005.022.006.021.007.022.009.023.01.022.011.023.012.023.013.023.015.023.016.024.017.024.018.023.019.024.021.025.022.024.023.024.024.025.052.05.056.05.061.05.066.051.07.051.075.052.079.051.084.052.088.052.092.052.097.052.102.052.105.051.11.052.114.051.119.051.123.051.127.05.131.05.135.05.139.049.144.048.147.048.152.047.155.046.16.045.163.045.167.043.171.043.176.042.178.04.183.04.187.038.19.037.194.036.197.034.202.033.204.032.209.03.212.028.216.027.219.025.222.024.226.021.23.02.233.018.236.017.24.014.243.012.246.01.249.008.253.006.256.003.259.001.26-.001.257-.003.254-.006.25-.008.247-.01.244-.013.241-.014.237-.016.233-.018.231-.02.226-.022.224-.024.22-.025.216-.027.212-.029.21-.03.205-.032.202-.033.198-.035.194-.036.191-.037.187-.039.183-.039.179-.041.175-.042.172-.043.168-.044.163-.045.16-.045.155-.047.152-.047.148-.048.143-.049.139-.049.136-.049.131-.051.126-.05.123-.051.118-.052.114-.051.11-.052.106-.052.101-.052.096-.052.092-.052.088-.052.083-.052.079-.052.074-.052.07-.051.065-.051.06-.051.056-.05.051-.049.023-.025.023-.025.021-.024.02-.024.019-.024.018-.024.017-.024.015-.023.014-.024.013-.023.012-.023.01-.022.01-.023.008-.022.006-.022.006-.022.004-.022.004-.021.001-.021.001-.021v-4.153l-.077.054-.08.054-.083.053-.085.053-.087.053-.09.051-.093.051-.095.051-.097.05-.1.049-.102.048-.105.048-.106.048-.109.046-.111.046-.114.046-.115.044-.118.044-.12.043-.122.043-.124.042-.126.041-.128.04-.13.039-.132.039-.134.038-.135.037-.138.036-.139.036-.142.034-.143.034-.144.033-.147.032-.148.032-.15.03-.151.03-.153.028-.154.028-.156.027-.158.026-.159.024-.161.024-.162.023-.163.023-.165.021-.166.02-.167.019-.169.018-.169.017-.171.016-.173.015-.173.014-.175.013-.175.012-.177.01-.178.01-.179.009-.179.007-.181.006-.182.006-.182.004-.184.003-.184.001-.185.001-.185-.001-.184-.001-.184-.003-.182-.004-.182-.006-.181-.006-.179-.007-.179-.009-.178-.01-.176-.01-.176-.012-.175-.013-.173-.014-.172-.015-.171-.016-.17-.017-.169-.018-.167-.019-.166-.02-.165-.021-.163-.023-.162-.023-.161-.024-.159-.024-.157-.026-.156-.027-.155-.028-.153-.028-.151-.03-.15-.03-.148-.032-.146-.032-.145-.033-.143-.034-.141-.034-.14-.036-.137-.036-.136-.037-.134-.038-.132-.039-.13-.039-.128-.041-.126-.041-.124-.041-.122-.043-.12-.043-.117-.044-.116-.044-.113-.046-.112-.046-.109-.046-.106-.048-.105-.048-.102-.048-.1-.05-.097-.049-.095-.051-.093-.051-.09-.052-.087-.052-.085-.053-.083-.053-.08-.054-.077-.054v4.153zm8.74-8.179l-.257.004-.254.005-.25.008-.247.011-.244.012-.241.014-.237.016-.233.018-.231.021-.226.022-.224.023-.22.026-.216.027-.212.028-.21.031-.205.032-.202.033-.198.034-.194.036-.191.038-.187.038-.183.04-.179.041-.175.042-.172.043-.168.043-.163.045-.16.046-.155.046-.152.048-.148.048-.143.048-.139.049-.136.05-.131.05-.126.051-.123.051-.118.051-.114.052-.11.052-.106.052-.101.052-.096.052-.092.052-.088.052-.083.052-.079.052-.074.051-.07.052-.065.051-.06.05-.056.05-.051.05-.023.025-.023.024-.021.024-.02.025-.019.024-.018.024-.017.023-.015.024-.014.023-.013.023-.012.023-.01.023-.01.022-.008.022-.006.023-.006.021-.004.022-.004.021-.001.021-.001.021.001.021.001.021.004.021.004.022.006.021.006.023.008.022.01.022.01.023.012.023.013.023.014.023.015.024.017.023.018.024.019.024.02.025.021.024.023.024.023.025.051.05.056.05.06.05.065.051.07.052.074.051.079.052.083.052.088.052.092.052.096.052.101.052.106.052.11.052.114.052.118.051.123.051.126.051.131.05.136.05.139.049.143.048.148.048.152.048.155.046.16.046.163.045.168.043.172.043.175.042.179.041.183.04.187.038.191.038.194.036.198.034.202.033.205.032.21.031.212.028.216.027.22.026.224.023.226.022.231.021.233.018.237.016.241.014.244.012.247.011.25.008.254.005.257.004.26.001.26-.001.257-.004.254-.005.25-.008.247-.011.244-.012.241-.014.237-.016.233-.018.231-.021.226-.022.224-.023.22-.026.216-.027.212-.028.21-.031.205-.032.202-.033.198-.034.194-.036.191-.038.187-.038.183-.04.179-.041.175-.042.172-.043.168-.043.163-.045.16-.046.155-.046.152-.048.148-.048.143-.048.139-.049.136-.05.131-.05.126-.051.123-.051.118-.051.114-.052.11-.052.106-.052.101-.052.096-.052.092-.052.088-.052.083-.052.079-.052.074-.051.07-.052.065-.051.06-.05.056-.05.051-.05.023-.025.023-.024.021-.024.02-.025.019-.024.018-.024.017-.023.015-.024.014-.023.013-.023.012-.023.01-.023.01-.022.008-.022.006-.023.006-.021.004-.022.004-.021.001-.021.001-.021-.001-.021-.001-.021-.004-.021-.004-.022-.006-.021-.006-.023-.008-.022-.01-.022-.01-.023-.012-.023-.013-.023-.014-.023-.015-.024-.017-.023-.018-.024-.019-.024-.02-.025-.021-.024-.023-.024-.023-.025-.051-.05-.056-.05-.06-.05-.065-.051-.07-.052-.074-.051-.079-.052-.083-.052-.088-.052-.092-.052-.096-.052-.101-.052-.106-.052-.11-.052-.114-.052-.118-.051-.123-.051-.126-.051-.131-.05-.136-.05-.139-.049-.143-.048-.148-.048-.152-.048-.155-.046-.16-.046-.163-.045-.168-.043-.172-.043-.175-.042-.179-.041-.183-.04-.187-.038-.191-.038-.194-.036-.198-.034-.202-.033-.205-.032-.21-.031-.212-.028-.216-.027-.22-.026-.224-.023-.226-.022-.231-.021-.233-.018-.237-.016-.241-.014-.244-.012-.247-.011-.25-.008-.254-.005-.257-.004-.26-.001-.26.001z"></path></symbol></defs><defs><symbol id="mermaid-1796789248227-clock" width="24" height="24"><path transform="scale(.5)" d="M12 2c5.514 0 10 4.486 10 10s-4.486 10-10 10-10-4.486-10-10 4.486-10 10-10zm0-2c-6.627 0-12 5.373-12 12s5.373 12 12 12 12-5.373 12-12-5.373-12-12-12zm5.848 12.459c.202.038.202.333.001.372-1.907.361-6.045 1.111-6.547 1.111-.719 0-1.301-.582-1.301-1.301 0-.512.77-5.447 1.125-7.445.034-.192.312-.181.343.014l.985 6.238 5.394 1.011z"></path></symbol></defs><defs><marker id="mermaid-1796789248227-arrowhead" refX="7.9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M -1 0 L 10 5 L 0 10 z"></path></marker></defs><defs><marker id="mermaid-1796789248227-crosshead" markerWidth="15" markerHeight="8" orient="auto" refX="4" refY="4.5"><path fill="none" stroke="#000000" stroke-width="1pt" d="M 1,2 L 6,7 M 6,2 L 1,7" style="stroke-dasharray: 0, 0;"></path></marker></defs><defs><marker id="mermaid-1796789248227-filled-head" refX="15.5" refY="7" markerWidth="20" markerHeight="28" orient="auto"><path d="M 18,7 L9,13 L14,7 L9,1 Z"></path></marker></defs><defs><marker id="mermaid-1796789248227-sequencenumber" refX="15" refY="15" markerWidth="60" markerHeight="40" orient="auto"><circle cx="15" cy="15" r="6"></circle></marker></defs><defs><marker id="mermaid-1796789248227-solidTopArrowHead" refX="7.9" refY="7.25" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 10 8 L 0 8 z"></path></marker></defs><defs><marker id="mermaid-1796789248227-solidBottomArrowHead" refX="7.9" refY="0.75" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 10 0 L 0 8 z"></path></marker></defs><defs><marker id="mermaid-1796789248227-stickTopArrowHead" refX="7.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 7 7" stroke="black" stroke-width="1.5" fill="none"></path></marker></defs><defs><marker id="mermaid-1796789248227-stickBottomArrowHead" refX="7.5" refY="0" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 7 L 7 0" stroke="black" stroke-width="1.5" fill="none"></path></marker></defs><text x="209" y="80" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">stage entries + checked_u32</text><line x1="76" y1="117" x2="342" y2="117" class="messageLine0" data-et="message" data-id="i0" data-from="W" data-to="P" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796789248227-arrowhead)" style="fill: none;"></line><text x="212" y="132" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">prepared structs</text><line x1="345" y1="169" x2="79" y2="169" class="messageLine1" data-et="message" data-id="i1" data-from="P" data-to="W" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796789248227-arrowhead)" style="stroke-dasharray: 3, 3; fill: none;"></line><text x="309" y="184" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">offset math + file_flags out</text><line x1="76" y1="221" x2="542" y2="221" class="messageLine0" data-et="message" data-id="i2" data-from="W" data-to="L" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796789248227-arrowhead)" style="fill: none;"></line><text x="312" y="236" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">17-field plan + re-checks</text><line x1="545" y1="273" x2="79" y2="273" class="messageLine1" data-et="message" data-id="i3" data-from="L" data-to="W" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796789248227-arrowhead)" style="stroke-dasharray: 3, 3; fill: none;"></line><text x="409" y="288" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">emit wire + file_flags</text><line x1="76" y1="325" x2="742" y2="325" class="messageLine0" data-et="message" data-id="i4" data-from="W" data-to="S" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796789248227-arrowhead)" style="fill: none;"></line><text x="412" y="340" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">archive bytes + re-checks</text><line x1="745" y1="377" x2="79" y2="377" class="messageLine1" data-et="message" data-id="i5" data-from="S" data-to="W" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796789248227-arrowhead)" style="stroke-dasharray: 3, 3; fill: none;"></line><text x="755" y="412" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">manufacture internal plan</text><line x1="960" y1="449" x2="550" y2="449" class="messageLine1" data-et="message" data-id="i7" data-from="T" data-to="L" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796789248227-crosshead)" style="stroke-dasharray: 3, 3; fill: none;"></line><text x="855" y="464" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">pierce serialize seam</text><line x1="960" y1="501" x2="750" y2="501" class="messageLine1" data-et="message" data-id="i8" data-from="T" data-to="S" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796789248227-crosshead)" style="stroke-dasharray: 3, 3; fill: none;"></line></svg></pre>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-stone-200 bg-white p-4 flex flex-col">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs uppercase tracking-wider font-semibold text-emerald-700">After</span>
+                <span class="text-xs text-slate-500 font-medium">1 deep writer seam</span>
+              </div>
+              <div class="mermaid-box">
+                <pre class="mermaid" data-processed="true"><svg id="mermaid-1796789248450" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" style="max-width: 756px;" viewBox="-50 -10 756 428" role="graphics-document document" aria-roledescription="sequence"><g><rect x="445" y="342" fill="#eaeaea" stroke="#666" width="150" height="65" name="W" rx="3" ry="3" class="actor actor-bottom"></rect><text x="520" y="374.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="520" dy="0">tes4_bsa_writer</tspan></text></g><g><rect x="200" y="342" fill="#eaeaea" stroke="#666" width="150" height="65" name="T" rx="3" ry="3" class="actor actor-bottom"></rect><text x="275" y="374.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="275" dy="0">tests</tspan></text></g><g><rect x="0" y="342" fill="#eaeaea" stroke="#666" width="150" height="65" name="C" rx="3" ry="3" class="actor actor-bottom"></rect><text x="75" y="374.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="75" dy="0">callers</tspan></text></g><g><line id="actor7" x1="520" y1="65" x2="520" y2="342" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="W" data-et="life-line" data-id="W"></line><g id="root-7" data-et="participant" data-type="participant" data-id="W"><rect x="445" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="W" rx="3" ry="3" class="actor actor-top"></rect><text x="520" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="520" dy="0">tes4_bsa_writer</tspan></text></g></g><g><line id="actor6" x1="275" y1="65" x2="275" y2="342" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="T" data-et="life-line" data-id="T"></line><g id="root-6" data-et="participant" data-type="participant" data-id="T"><rect x="200" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="T" rx="3" ry="3" class="actor actor-top"></rect><text x="275" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="275" dy="0">tests</tspan></text></g></g><g><line id="actor5" x1="75" y1="65" x2="75" y2="342" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="C" data-et="life-line" data-id="C"></line><g id="root-5" data-et="participant" data-type="participant" data-id="C"><rect x="0" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="C" rx="3" ry="3" class="actor actor-top"></rect><text x="75" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="75" dy="0">callers</tspan></text></g></g><style>#mermaid-1796789248450{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1796789248450 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1796789248450 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#mermaid-1796789248450 .error-icon{fill:#552222;}#mermaid-1796789248450 .error-text{fill:#552222;stroke:#552222;}#mermaid-1796789248450 .edge-thickness-normal{stroke-width:1px;}#mermaid-1796789248450 .edge-thickness-thick{stroke-width:3.5px;}#mermaid-1796789248450 .edge-pattern-solid{stroke-dasharray:0;}#mermaid-1796789248450 .edge-thickness-invisible{stroke-width:0;fill:none;}#mermaid-1796789248450 .edge-pattern-dashed{stroke-dasharray:3;}#mermaid-1796789248450 .edge-pattern-dotted{stroke-dasharray:2;}#mermaid-1796789248450 .marker{fill:#666;stroke:#666;}#mermaid-1796789248450 .marker.cross{stroke:#666;}#mermaid-1796789248450 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#mermaid-1796789248450 p{margin:0;}#mermaid-1796789248450 .actor{stroke:hsl(0, 0%, 83%);fill:#eee;stroke-width:1;}#mermaid-1796789248450 rect.actor.outer-path[data-look="neo"]{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248450 rect.note[data-look="neo"]{stroke:#999;fill:#666;filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248450 text.actor&gt;tspan{fill:#333;stroke:none;}#mermaid-1796789248450 .actor-line{stroke:hsl(0, 0%, 83%);}#mermaid-1796789248450 .innerArc{stroke-width:1.5;stroke-dasharray:none;}#mermaid-1796789248450 .messageLine0{stroke-width:1.5;stroke-dasharray:none;stroke:#333;}#mermaid-1796789248450 .messageLine1{stroke-width:1.5;stroke-dasharray:2,2;stroke:#333;}#mermaid-1796789248450 [id$="-arrowhead"] path{fill:#333;stroke:#333;}#mermaid-1796789248450 .sequenceNumber{fill:white;}#mermaid-1796789248450 [id$="-sequencenumber"]{fill:#333;}#mermaid-1796789248450 [id$="-crosshead"] path{fill:#333;stroke:#333;}#mermaid-1796789248450 .messageText{fill:#333;stroke:none;}#mermaid-1796789248450 .labelBox{stroke:hsl(0, 0%, 83%);fill:#eee;filter:none;}#mermaid-1796789248450 .labelText,#mermaid-1796789248450 .labelText&gt;tspan{fill:#333;stroke:none;}#mermaid-1796789248450 .loopText,#mermaid-1796789248450 .loopText&gt;tspan{fill:#333;stroke:none;}#mermaid-1796789248450 .sectionTitle,#mermaid-1796789248450 .sectionTitle&gt;tspan{fill:#333;stroke:none;}#mermaid-1796789248450 .loopLine{stroke-width:2px;stroke-dasharray:2,2;stroke:hsl(0, 0%, 83%);fill:hsl(0, 0%, 83%);}#mermaid-1796789248450 .note{stroke:#999;fill:#666;}#mermaid-1796789248450 .noteText,#mermaid-1796789248450 .noteText&gt;tspan{fill:#fff;stroke:none;font-weight:normal;}#mermaid-1796789248450 .activation0{fill:#f4f4f4;stroke:#666;}#mermaid-1796789248450 .activation1{fill:#f4f4f4;stroke:#666;}#mermaid-1796789248450 .activation2{fill:#f4f4f4;stroke:#666;}#mermaid-1796789248450 .actorPopupMenu{position:absolute;}#mermaid-1796789248450 .actorPopupMenuPanel{position:absolute;fill:#eee;box-shadow:0px 8px 16px 0px rgba(0,0,0,0.2);filter:drop-shadow(3px 5px 2px rgb(0 0 0 / 0.4));}#mermaid-1796789248450 .actor-man circle,#mermaid-1796789248450 line{fill:#eee;stroke-width:2px;}#mermaid-1796789248450 g rect.rect{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));stroke:#999;}#mermaid-1796789248450 .node .neo-node{stroke:#999;}#mermaid-1796789248450 [data-look="neo"].node rect,#mermaid-1796789248450 [data-look="neo"].cluster rect,#mermaid-1796789248450 [data-look="neo"].node polygon{stroke:url(#mermaid-1796789248450-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248450 [data-look="neo"].swimlane.cluster rect{filter:none;}#mermaid-1796789248450 [data-look="neo"].node path{stroke:url(#mermaid-1796789248450-gradient);stroke-width:1px;}#mermaid-1796789248450 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248450 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#mermaid-1796789248450 [data-look="neo"].node circle{stroke:url(#mermaid-1796789248450-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248450 [data-look="neo"].node circle .state-start{fill:#000000;}#mermaid-1796789248450 [data-look="neo"].icon-shape .icon{fill:url(#mermaid-1796789248450-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248450 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#mermaid-1796789248450-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248450 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}</style><g></g><defs><symbol id="mermaid-1796789248450-computer" width="24" height="24"><path transform="scale(.5)" d="M2 2v13h20v-13h-20zm18 11h-16v-9h16v9zm-10.228 6l.466-1h3.524l.467 1h-4.457zm14.228 3h-24l2-6h2.104l-1.33 4h18.45l-1.297-4h2.073l2 6zm-5-10h-14v-7h14v7z"></path></symbol></defs><defs><symbol id="mermaid-1796789248450-database" fill-rule="evenodd" clip-rule="evenodd"><path transform="scale(.5)" d="M12.258.001l.256.004.255.005.253.008.251.01.249.012.247.015.246.016.242.019.241.02.239.023.236.024.233.027.231.028.229.031.225.032.223.034.22.036.217.038.214.04.211.041.208.043.205.045.201.046.198.048.194.05.191.051.187.053.183.054.18.056.175.057.172.059.168.06.163.061.16.063.155.064.15.066.074.033.073.033.071.034.07.034.069.035.068.035.067.035.066.035.064.036.064.036.062.036.06.036.06.037.058.037.058.037.055.038.055.038.053.038.052.038.051.039.05.039.048.039.047.039.045.04.044.04.043.04.041.04.04.041.039.041.037.041.036.041.034.041.033.042.032.042.03.042.029.042.027.042.026.043.024.043.023.043.021.043.02.043.018.044.017.043.015.044.013.044.012.044.011.045.009.044.007.045.006.045.004.045.002.045.001.045v17l-.001.045-.002.045-.004.045-.006.045-.007.045-.009.044-.011.045-.012.044-.013.044-.015.044-.017.043-.018.044-.02.043-.021.043-.023.043-.024.043-.026.043-.027.042-.029.042-.03.042-.032.042-.033.042-.034.041-.036.041-.037.041-.039.041-.04.041-.041.04-.043.04-.044.04-.045.04-.047.039-.048.039-.05.039-.051.039-.052.038-.053.038-.055.038-.055.038-.058.037-.058.037-.06.037-.06.036-.062.036-.064.036-.064.036-.066.035-.067.035-.068.035-.069.035-.07.034-.071.034-.073.033-.074.033-.15.066-.155.064-.16.063-.163.061-.168.06-.172.059-.175.057-.18.056-.183.054-.187.053-.191.051-.194.05-.198.048-.201.046-.205.045-.208.043-.211.041-.214.04-.217.038-.22.036-.223.034-.225.032-.229.031-.231.028-.233.027-.236.024-.239.023-.241.02-.242.019-.246.016-.247.015-.249.012-.251.01-.253.008-.255.005-.256.004-.258.001-.258-.001-.256-.004-.255-.005-.253-.008-.251-.01-.249-.012-.247-.015-.245-.016-.243-.019-.241-.02-.238-.023-.236-.024-.234-.027-.231-.028-.228-.031-.226-.032-.223-.034-.22-.036-.217-.038-.214-.04-.211-.041-.208-.043-.204-.045-.201-.046-.198-.048-.195-.05-.19-.051-.187-.053-.184-.054-.179-.056-.176-.057-.172-.059-.167-.06-.164-.061-.159-.063-.155-.064-.151-.066-.074-.033-.072-.033-.072-.034-.07-.034-.069-.035-.068-.035-.067-.035-.066-.035-.064-.036-.063-.036-.062-.036-.061-.036-.06-.037-.058-.037-.057-.037-.056-.038-.055-.038-.053-.038-.052-.038-.051-.039-.049-.039-.049-.039-.046-.039-.046-.04-.044-.04-.043-.04-.041-.04-.04-.041-.039-.041-.037-.041-.036-.041-.034-.041-.033-.042-.032-.042-.03-.042-.029-.042-.027-.042-.026-.043-.024-.043-.023-.043-.021-.043-.02-.043-.018-.044-.017-.043-.015-.044-.013-.044-.012-.044-.011-.045-.009-.044-.007-.045-.006-.045-.004-.045-.002-.045-.001-.045v-17l.001-.045.002-.045.004-.045.006-.045.007-.045.009-.044.011-.045.012-.044.013-.044.015-.044.017-.043.018-.044.02-.043.021-.043.023-.043.024-.043.026-.043.027-.042.029-.042.03-.042.032-.042.033-.042.034-.041.036-.041.037-.041.039-.041.04-.041.041-.04.043-.04.044-.04.046-.04.046-.039.049-.039.049-.039.051-.039.052-.038.053-.038.055-.038.056-.038.057-.037.058-.037.06-.037.061-.036.062-.036.063-.036.064-.036.066-.035.067-.035.068-.035.069-.035.07-.034.072-.034.072-.033.074-.033.151-.066.155-.064.159-.063.164-.061.167-.06.172-.059.176-.057.179-.056.184-.054.187-.053.19-.051.195-.05.198-.048.201-.046.204-.045.208-.043.211-.041.214-.04.217-.038.22-.036.223-.034.226-.032.228-.031.231-.028.234-.027.236-.024.238-.023.241-.02.243-.019.245-.016.247-.015.249-.012.251-.01.253-.008.255-.005.256-.004.258-.001.258.001zm-9.258 20.499v.01l.001.021.003.021.004.022.005.021.006.022.007.022.009.023.01.022.011.023.012.023.013.023.015.023.016.024.017.023.018.024.019.024.021.024.022.025.023.024.024.025.052.049.056.05.061.051.066.051.07.051.075.051.079.052.084.052.088.052.092.052.097.052.102.051.105.052.11.052.114.051.119.051.123.051.127.05.131.05.135.05.139.048.144.049.147.047.152.047.155.047.16.045.163.045.167.043.171.043.176.041.178.041.183.039.187.039.19.037.194.035.197.035.202.033.204.031.209.03.212.029.216.027.219.025.222.024.226.021.23.02.233.018.236.016.24.015.243.012.246.01.249.008.253.005.256.004.259.001.26-.001.257-.004.254-.005.25-.008.247-.011.244-.012.241-.014.237-.016.233-.018.231-.021.226-.021.224-.024.22-.026.216-.027.212-.028.21-.031.205-.031.202-.034.198-.034.194-.036.191-.037.187-.039.183-.04.179-.04.175-.042.172-.043.168-.044.163-.045.16-.046.155-.046.152-.047.148-.048.143-.049.139-.049.136-.05.131-.05.126-.05.123-.051.118-.052.114-.051.11-.052.106-.052.101-.052.096-.052.092-.052.088-.053.083-.051.079-.052.074-.052.07-.051.065-.051.06-.051.056-.05.051-.05.023-.024.023-.025.021-.024.02-.024.019-.024.018-.024.017-.024.015-.023.014-.024.013-.023.012-.023.01-.023.01-.022.008-.022.006-.022.006-.022.004-.022.004-.021.001-.021.001-.021v-4.127l-.077.055-.08.053-.083.054-.085.053-.087.052-.09.052-.093.051-.095.05-.097.05-.1.049-.102.049-.105.048-.106.047-.109.047-.111.046-.114.045-.115.045-.118.044-.12.043-.122.042-.124.042-.126.041-.128.04-.13.04-.132.038-.134.038-.135.037-.138.037-.139.035-.142.035-.143.034-.144.033-.147.032-.148.031-.15.03-.151.03-.153.029-.154.027-.156.027-.158.026-.159.025-.161.024-.162.023-.163.022-.165.021-.166.02-.167.019-.169.018-.169.017-.171.016-.173.015-.173.014-.175.013-.175.012-.177.011-.178.01-.179.008-.179.008-.181.006-.182.005-.182.004-.184.003-.184.002h-.37l-.184-.002-.184-.003-.182-.004-.182-.005-.181-.006-.179-.008-.179-.008-.178-.01-.176-.011-.176-.012-.175-.013-.173-.014-.172-.015-.171-.016-.17-.017-.169-.018-.167-.019-.166-.02-.165-.021-.163-.022-.162-.023-.161-.024-.159-.025-.157-.026-.156-.027-.155-.027-.153-.029-.151-.03-.15-.03-.148-.031-.146-.032-.145-.033-.143-.034-.141-.035-.14-.035-.137-.037-.136-.037-.134-.038-.132-.038-.13-.04-.128-.04-.126-.041-.124-.042-.122-.042-.12-.044-.117-.043-.116-.045-.113-.045-.112-.046-.109-.047-.106-.047-.105-.048-.102-.049-.1-.049-.097-.05-.095-.05-.093-.052-.09-.051-.087-.052-.085-.053-.083-.054-.08-.054-.077-.054v4.127zm0-5.654v.011l.001.021.003.021.004.021.005.022.006.022.007.022.009.022.01.022.011.023.012.023.013.023.015.024.016.023.017.024.018.024.019.024.021.024.022.024.023.025.024.024.052.05.056.05.061.05.066.051.07.051.075.052.079.051.084.052.088.052.092.052.097.052.102.052.105.052.11.051.114.051.119.052.123.05.127.051.131.05.135.049.139.049.144.048.147.048.152.047.155.046.16.045.163.045.167.044.171.042.176.042.178.04.183.04.187.038.19.037.194.036.197.034.202.033.204.032.209.03.212.028.216.027.219.025.222.024.226.022.23.02.233.018.236.016.24.014.243.012.246.01.249.008.253.006.256.003.259.001.26-.001.257-.003.254-.006.25-.008.247-.01.244-.012.241-.015.237-.016.233-.018.231-.02.226-.022.224-.024.22-.025.216-.027.212-.029.21-.03.205-.032.202-.033.198-.035.194-.036.191-.037.187-.039.183-.039.179-.041.175-.042.172-.043.168-.044.163-.045.16-.045.155-.047.152-.047.148-.048.143-.048.139-.05.136-.049.131-.05.126-.051.123-.051.118-.051.114-.052.11-.052.106-.052.101-.052.096-.052.092-.052.088-.052.083-.052.079-.052.074-.051.07-.052.065-.051.06-.05.056-.051.051-.049.023-.025.023-.024.021-.025.02-.024.019-.024.018-.024.017-.024.015-.023.014-.023.013-.024.012-.022.01-.023.01-.023.008-.022.006-.022.006-.022.004-.021.004-.022.001-.021.001-.021v-4.139l-.077.054-.08.054-.083.054-.085.052-.087.053-.09.051-.093.051-.095.051-.097.05-.1.049-.102.049-.105.048-.106.047-.109.047-.111.046-.114.045-.115.044-.118.044-.12.044-.122.042-.124.042-.126.041-.128.04-.13.039-.132.039-.134.038-.135.037-.138.036-.139.036-.142.035-.143.033-.144.033-.147.033-.148.031-.15.03-.151.03-.153.028-.154.028-.156.027-.158.026-.159.025-.161.024-.162.023-.163.022-.165.021-.166.02-.167.019-.169.018-.169.017-.171.016-.173.015-.173.014-.175.013-.175.012-.177.011-.178.009-.179.009-.179.007-.181.007-.182.005-.182.004-.184.003-.184.002h-.37l-.184-.002-.184-.003-.182-.004-.182-.005-.181-.007-.179-.007-.179-.009-.178-.009-.176-.011-.176-.012-.175-.013-.173-.014-.172-.015-.171-.016-.17-.017-.169-.018-.167-.019-.166-.02-.165-.021-.163-.022-.162-.023-.161-.024-.159-.025-.157-.026-.156-.027-.155-.028-.153-.028-.151-.03-.15-.03-.148-.031-.146-.033-.145-.033-.143-.033-.141-.035-.14-.036-.137-.036-.136-.037-.134-.038-.132-.039-.13-.039-.128-.04-.126-.041-.124-.042-.122-.043-.12-.043-.117-.044-.116-.044-.113-.046-.112-.046-.109-.046-.106-.047-.105-.048-.102-.049-.1-.049-.097-.05-.095-.051-.093-.051-.09-.051-.087-.053-.085-.052-.083-.054-.08-.054-.077-.054v4.139zm0-5.666v.011l.001.02.003.022.004.021.005.022.006.021.007.022.009.023.01.022.011.023.012.023.013.023.015.023.016.024.017.024.018.023.019.024.021.025.022.024.023.024.024.025.052.05.056.05.061.05.066.051.07.051.075.052.079.051.084.052.088.052.092.052.097.052.102.052.105.051.11.052.114.051.119.051.123.051.127.05.131.05.135.05.139.049.144.048.147.048.152.047.155.046.16.045.163.045.167.043.171.043.176.042.178.04.183.04.187.038.19.037.194.036.197.034.202.033.204.032.209.03.212.028.216.027.219.025.222.024.226.021.23.02.233.018.236.017.24.014.243.012.246.01.249.008.253.006.256.003.259.001.26-.001.257-.003.254-.006.25-.008.247-.01.244-.013.241-.014.237-.016.233-.018.231-.02.226-.022.224-.024.22-.025.216-.027.212-.029.21-.03.205-.032.202-.033.198-.035.194-.036.191-.037.187-.039.183-.039.179-.041.175-.042.172-.043.168-.044.163-.045.16-.045.155-.047.152-.047.148-.048.143-.049.139-.049.136-.049.131-.051.126-.05.123-.051.118-.052.114-.051.11-.052.106-.052.101-.052.096-.052.092-.052.088-.052.083-.052.079-.052.074-.052.07-.051.065-.051.06-.051.056-.05.051-.049.023-.025.023-.025.021-.024.02-.024.019-.024.018-.024.017-.024.015-.023.014-.024.013-.023.012-.023.01-.022.01-.023.008-.022.006-.022.006-.022.004-.022.004-.021.001-.021.001-.021v-4.153l-.077.054-.08.054-.083.053-.085.053-.087.053-.09.051-.093.051-.095.051-.097.05-.1.049-.102.048-.105.048-.106.048-.109.046-.111.046-.114.046-.115.044-.118.044-.12.043-.122.043-.124.042-.126.041-.128.04-.13.039-.132.039-.134.038-.135.037-.138.036-.139.036-.142.034-.143.034-.144.033-.147.032-.148.032-.15.03-.151.03-.153.028-.154.028-.156.027-.158.026-.159.024-.161.024-.162.023-.163.023-.165.021-.166.02-.167.019-.169.018-.169.017-.171.016-.173.015-.173.014-.175.013-.175.012-.177.01-.178.01-.179.009-.179.007-.181.006-.182.006-.182.004-.184.003-.184.001-.185.001-.185-.001-.184-.001-.184-.003-.182-.004-.182-.006-.181-.006-.179-.007-.179-.009-.178-.01-.176-.01-.176-.012-.175-.013-.173-.014-.172-.015-.171-.016-.17-.017-.169-.018-.167-.019-.166-.02-.165-.021-.163-.023-.162-.023-.161-.024-.159-.024-.157-.026-.156-.027-.155-.028-.153-.028-.151-.03-.15-.03-.148-.032-.146-.032-.145-.033-.143-.034-.141-.034-.14-.036-.137-.036-.136-.037-.134-.038-.132-.039-.13-.039-.128-.041-.126-.041-.124-.041-.122-.043-.12-.043-.117-.044-.116-.044-.113-.046-.112-.046-.109-.046-.106-.048-.105-.048-.102-.048-.1-.05-.097-.049-.095-.051-.093-.051-.09-.052-.087-.052-.085-.053-.083-.053-.08-.054-.077-.054v4.153zm8.74-8.179l-.257.004-.254.005-.25.008-.247.011-.244.012-.241.014-.237.016-.233.018-.231.021-.226.022-.224.023-.22.026-.216.027-.212.028-.21.031-.205.032-.202.033-.198.034-.194.036-.191.038-.187.038-.183.04-.179.041-.175.042-.172.043-.168.043-.163.045-.16.046-.155.046-.152.048-.148.048-.143.048-.139.049-.136.05-.131.05-.126.051-.123.051-.118.051-.114.052-.11.052-.106.052-.101.052-.096.052-.092.052-.088.052-.083.052-.079.052-.074.051-.07.052-.065.051-.06.05-.056.05-.051.05-.023.025-.023.024-.021.024-.02.025-.019.024-.018.024-.017.023-.015.024-.014.023-.013.023-.012.023-.01.023-.01.022-.008.022-.006.023-.006.021-.004.022-.004.021-.001.021-.001.021.001.021.001.021.004.021.004.022.006.021.006.023.008.022.01.022.01.023.012.023.013.023.014.023.015.024.017.023.018.024.019.024.02.025.021.024.023.024.023.025.051.05.056.05.06.05.065.051.07.052.074.051.079.052.083.052.088.052.092.052.096.052.101.052.106.052.11.052.114.052.118.051.123.051.126.051.131.05.136.05.139.049.143.048.148.048.152.048.155.046.16.046.163.045.168.043.172.043.175.042.179.041.183.04.187.038.191.038.194.036.198.034.202.033.205.032.21.031.212.028.216.027.22.026.224.023.226.022.231.021.233.018.237.016.241.014.244.012.247.011.25.008.254.005.257.004.26.001.26-.001.257-.004.254-.005.25-.008.247-.011.244-.012.241-.014.237-.016.233-.018.231-.021.226-.022.224-.023.22-.026.216-.027.212-.028.21-.031.205-.032.202-.033.198-.034.194-.036.191-.038.187-.038.183-.04.179-.041.175-.042.172-.043.168-.043.163-.045.16-.046.155-.046.152-.048.148-.048.143-.048.139-.049.136-.05.131-.05.126-.051.123-.051.118-.051.114-.052.11-.052.106-.052.101-.052.096-.052.092-.052.088-.052.083-.052.079-.052.074-.051.07-.052.065-.051.06-.05.056-.05.051-.05.023-.025.023-.024.021-.024.02-.025.019-.024.018-.024.017-.023.015-.024.014-.023.013-.023.012-.023.01-.023.01-.022.008-.022.006-.023.006-.021.004-.022.004-.021.001-.021.001-.021-.001-.021-.001-.021-.004-.021-.004-.022-.006-.021-.006-.023-.008-.022-.01-.022-.01-.023-.012-.023-.013-.023-.014-.023-.015-.024-.017-.023-.018-.024-.019-.024-.02-.025-.021-.024-.023-.024-.023-.025-.051-.05-.056-.05-.06-.05-.065-.051-.07-.052-.074-.051-.079-.052-.083-.052-.088-.052-.092-.052-.096-.052-.101-.052-.106-.052-.11-.052-.114-.052-.118-.051-.123-.051-.126-.051-.131-.05-.136-.05-.139-.049-.143-.048-.148-.048-.152-.048-.155-.046-.16-.046-.163-.045-.168-.043-.172-.043-.175-.042-.179-.041-.183-.04-.187-.038-.191-.038-.194-.036-.198-.034-.202-.033-.205-.032-.21-.031-.212-.028-.216-.027-.22-.026-.224-.023-.226-.022-.231-.021-.233-.018-.237-.016-.241-.014-.244-.012-.247-.011-.25-.008-.254-.005-.257-.004-.26-.001-.26.001z"></path></symbol></defs><defs><symbol id="mermaid-1796789248450-clock" width="24" height="24"><path transform="scale(.5)" d="M12 2c5.514 0 10 4.486 10 10s-4.486 10-10 10-10-4.486-10-10 4.486-10 10-10zm0-2c-6.627 0-12 5.373-12 12s5.373 12 12 12 12-5.373 12-12-5.373-12-12-12zm5.848 12.459c.202.038.202.333.001.372-1.907.361-6.045 1.111-6.547 1.111-.719 0-1.301-.582-1.301-1.301 0-.512.77-5.447 1.125-7.445.034-.192.312-.181.343.014l.985 6.238 5.394 1.011z"></path></symbol></defs><defs><marker id="mermaid-1796789248450-arrowhead" refX="7.9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M -1 0 L 10 5 L 0 10 z"></path></marker></defs><defs><marker id="mermaid-1796789248450-crosshead" markerWidth="15" markerHeight="8" orient="auto" refX="4" refY="4.5"><path fill="none" stroke="#000000" stroke-width="1pt" d="M 1,2 L 6,7 M 6,2 L 1,7" style="stroke-dasharray: 0, 0;"></path></marker></defs><defs><marker id="mermaid-1796789248450-filled-head" refX="15.5" refY="7" markerWidth="20" markerHeight="28" orient="auto"><path d="M 18,7 L9,13 L14,7 L9,1 Z"></path></marker></defs><defs><marker id="mermaid-1796789248450-sequencenumber" refX="15" refY="15" markerWidth="60" markerHeight="40" orient="auto"><circle cx="15" cy="15" r="6"></circle></marker></defs><defs><marker id="mermaid-1796789248450-solidTopArrowHead" refX="7.9" refY="7.25" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 10 8 L 0 8 z"></path></marker></defs><defs><marker id="mermaid-1796789248450-solidBottomArrowHead" refX="7.9" refY="0.75" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 10 0 L 0 8 z"></path></marker></defs><defs><marker id="mermaid-1796789248450-stickTopArrowHead" refX="7.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 7 7" stroke="black" stroke-width="1.5" fill="none"></path></marker></defs><defs><marker id="mermaid-1796789248450-stickBottomArrowHead" refX="7.5" refY="0" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 7 L 7 0" stroke="black" stroke-width="1.5" fill="none"></path></marker></defs><g data-et="note" data-id="i1"><rect x="384" y="127" fill="#EDF2AE" stroke="#666" width="272" height="39" class="note"></rect><text x="520" y="132" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="noteText" dy="1em" style="font-size: 16px; font-weight: 400;"><tspan x="520">prepare, wire math, emission united</tspan></text></g><text x="296" y="80" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">write TES4 archive</text><line x1="76" y1="117" x2="516" y2="117" class="messageLine0" data-et="message" data-id="i0" data-from="C" data-to="W" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796789248450-arrowhead)" style="fill: none;"></line><text x="299" y="181" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">archive bytes</text><line x1="519" y1="218" x2="79" y2="218" class="messageLine1" data-et="message" data-id="i2" data-from="W" data-to="C" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796789248450-arrowhead)" style="stroke-dasharray: 3, 3; fill: none;"></line><text x="396" y="233" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">test at writer interface</text><line x1="276" y1="270" x2="516" y2="270" class="messageLine0" data-et="message" data-id="i3" data-from="T" data-to="W" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796789248450-arrowhead)" style="fill: none;"></line><text x="399" y="285" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">observable archive result</text><line x1="519" y1="322" x2="279" y2="322" class="messageLine1" data-et="message" data-id="i4" data-from="W" data-to="T" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796789248450-arrowhead)" style="stroke-dasharray: 3, 3; fill: none;"></line></svg></pre>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2 border-t border-stone-100 text-sm">
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Problem</h3>
+              <p class="text-slate-700 leading-relaxed">
+                TES4 archive writing exposes three single-caller stage seams that split wire-format offset accounting from wire emission, duplicate bounds checks and narrowing helpers across files, and force tests to manufacture internal structs for behavior observable at the writer interface.
+              </p>
+            </div>
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Solution</h3>
+              <p class="text-slate-700 leading-relaxed">
+                Collapse <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">tes4_bsa_prepare</code>, <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">tes4_bsa_layout</code>, and <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">tes4_bsa_serialize</code> behind the deep <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">tes4_bsa_writer</code> module so wire accounting and emission share one implementation and tests cross only the writer interface.
+              </p>
+            </div>
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Wins</h3>
+              <ul class="space-y-1 text-slate-700 list-disc list-inside">
+                <li>Locality: wire math and emission united</li>
+                <li>Delete 3 single-caller internal seams</li>
+                <li>Remove 6 intermediate seam structs</li>
+                <li>Tests survive internal implementation refactors</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- Candidate 6: Mermaid flowchart TD -->
+        <article id="candidate-6" class="bg-white rounded-xl border border-stone-200 shadow-sm p-6 md:p-8 space-y-6">
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <h2 class="font-serif text-2xl font-semibold text-slate-900">
+                <span class="font-mono text-sm text-slate-400 mr-2">06</span>Collapse the payload codec cluster behind one deep codec module
+              </h2>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800 border border-amber-200">Worth exploring</span>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-stone-100 text-slate-700 border border-stone-200">in-process</span>
+              </div>
+            </div>
+            <div class="font-mono text-sm text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
+              <span>src/detail/compression_router.hpp</span>
+              <span>src/detail/compression_router.cpp</span>
+              <span>src/detail/zlib_codec.hpp</span>
+              <span>src/detail/zlib_codec.cpp</span>
+              <span>src/detail/lz4_frame_codec.hpp</span>
+              <span>src/detail/lz4_frame_codec.cpp</span>
+              <span>src/detail/lz4_block_codec.hpp</span>
+              <span>src/detail/lz4_block_codec.cpp</span>
+            </div>
+          </div>
+
+          <!-- Before / After: Mermaid flowchart TD -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-stone-200 bg-white p-4 flex flex-col">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs uppercase tracking-wider font-semibold text-slate-500">Before</span>
+                <span class="text-xs text-red-600 font-medium">pass-through router · raw I/O leak</span>
+              </div>
+              <div class="mermaid-box">
+                <pre class="mermaid" data-processed="true"><svg id="mermaid-1796789248481" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" class="flowchart" style="max-width: 612.125px;" viewBox="0 0 612.125 406" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#mermaid-1796789248481{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1796789248481 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1796789248481 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#mermaid-1796789248481 .error-icon{fill:#552222;}#mermaid-1796789248481 .error-text{fill:#552222;stroke:#552222;}#mermaid-1796789248481 .edge-thickness-normal{stroke-width:1px;}#mermaid-1796789248481 .edge-thickness-thick{stroke-width:3.5px;}#mermaid-1796789248481 .edge-pattern-solid{stroke-dasharray:0;}#mermaid-1796789248481 .edge-thickness-invisible{stroke-width:0;fill:none;}#mermaid-1796789248481 .edge-pattern-dashed{stroke-dasharray:3;}#mermaid-1796789248481 .edge-pattern-dotted{stroke-dasharray:2;}#mermaid-1796789248481 .marker{fill:#666;stroke:#666;}#mermaid-1796789248481 .marker.cross{stroke:#666;}#mermaid-1796789248481 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#mermaid-1796789248481 p{margin:0;}#mermaid-1796789248481 .label{font-family:"trebuchet ms",verdana,arial,sans-serif;color:#000000;}#mermaid-1796789248481 .cluster-label text{fill:#333;}#mermaid-1796789248481 .cluster-label span{color:#333;}#mermaid-1796789248481 .cluster-label span p{background-color:transparent;}#mermaid-1796789248481 .label text,#mermaid-1796789248481 span{fill:#000000;color:#000000;}#mermaid-1796789248481 .node rect,#mermaid-1796789248481 .node circle,#mermaid-1796789248481 .node ellipse,#mermaid-1796789248481 .node polygon,#mermaid-1796789248481 .node path{fill:#eee;stroke:#999;stroke-width:1px;}#mermaid-1796789248481 .rough-node .label text,#mermaid-1796789248481 .node .label text,#mermaid-1796789248481 .image-shape .label,#mermaid-1796789248481 .icon-shape .label{text-anchor:middle;}#mermaid-1796789248481 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#mermaid-1796789248481 .rough-node .label,#mermaid-1796789248481 .node .label,#mermaid-1796789248481 .image-shape .label,#mermaid-1796789248481 .icon-shape .label{text-align:center;}#mermaid-1796789248481 .node.clickable{cursor:pointer;}#mermaid-1796789248481 .root .anchor path{fill:#666!important;stroke-width:0;stroke:#666;}#mermaid-1796789248481 .arrowheadPath{fill:#333333;}#mermaid-1796789248481 .edgePaths .path{stroke:#666;stroke-width:1px;}#mermaid-1796789248481 .flowchart-link{stroke:#666;fill:none;}#mermaid-1796789248481 .edgeLabel{background-color:white;text-align:center;}#mermaid-1796789248481 .edgeLabel p{background-color:white;}#mermaid-1796789248481 .edgeLabel rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1796789248481 .labelBkg{background-color:rgba(255, 255, 255, 0.5);}#mermaid-1796789248481 .cluster rect{fill:hsl(0, 0%, 98.9215686275%);stroke:#707070;stroke-width:1px;}#mermaid-1796789248481 .cluster text{fill:#333;}#mermaid-1796789248481 .cluster span{color:#333;}#mermaid-1796789248481 .node .collapsed-indicator{fill:#707070;stroke:none;opacity:0.6;}#mermaid-1796789248481 .node .collapsed-separator{stroke:#707070;stroke-width:0.75px;}#mermaid-1796789248481 div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:12px;background:hsl(-160, 0%, 93.3333333333%);border:1px solid #707070;border-radius:2px;pointer-events:none;z-index:100;}#mermaid-1796789248481 .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#000000;}#mermaid-1796789248481 rect.text{fill:none;stroke-width:0;}#mermaid-1796789248481 .icon-shape,#mermaid-1796789248481 .image-shape{background-color:white;text-align:center;}#mermaid-1796789248481 .icon-shape p,#mermaid-1796789248481 .image-shape p{background-color:white;padding:2px;}#mermaid-1796789248481 .icon-shape .label rect,#mermaid-1796789248481 .image-shape .label rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1796789248481 .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#mermaid-1796789248481 .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#mermaid-1796789248481 .node .neo-node{stroke:#999;}#mermaid-1796789248481 [data-look="neo"].node rect,#mermaid-1796789248481 [data-look="neo"].cluster rect,#mermaid-1796789248481 [data-look="neo"].node polygon{stroke:url(#mermaid-1796789248481-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248481 [data-look="neo"].swimlane.cluster rect{filter:none;}#mermaid-1796789248481 [data-look="neo"].node path{stroke:url(#mermaid-1796789248481-gradient);stroke-width:1px;}#mermaid-1796789248481 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248481 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#mermaid-1796789248481 [data-look="neo"].node circle{stroke:url(#mermaid-1796789248481-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248481 [data-look="neo"].node circle .state-start{fill:#000000;}#mermaid-1796789248481 [data-look="neo"].icon-shape .icon{fill:url(#mermaid-1796789248481-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248481 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#mermaid-1796789248481-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248481 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}#mermaid-1796789248481 .shallow&gt;*{fill:rgb(255, 255, 255)!important;stroke:rgb(148, 163, 184)!important;color:rgb(15, 23, 42)!important;}#mermaid-1796789248481 .shallow span{fill:rgb(255, 255, 255)!important;stroke:rgb(148, 163, 184)!important;color:rgb(15, 23, 42)!important;}#mermaid-1796789248481 .shallow tspan{fill:rgb(15, 23, 42)!important;}#mermaid-1796789248481 .leak&gt;*{fill:rgb(254, 242, 242)!important;stroke:rgb(220, 38, 38)!important;stroke-width:2px!important;color:rgb(153, 27, 27)!important;}#mermaid-1796789248481 .leak span{fill:rgb(254, 242, 242)!important;stroke:rgb(220, 38, 38)!important;stroke-width:2px!important;color:rgb(153, 27, 27)!important;}#mermaid-1796789248481 .leak tspan{fill:rgb(153, 27, 27)!important;}</style><g><marker id="mermaid-1796789248481_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796789248481_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796789248481_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796789248481_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></polygon></marker><marker id="mermaid-1796789248481_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1796789248481_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1796789248481_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1796789248481_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1796789248481_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796789248481_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796789248481_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"></path></marker><marker id="mermaid-1796789248481_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"></path></marker><g class="root"><g class="clusters"></g><g class="edgePaths"><path d="M424.652,62L424.652,66.167C424.652,70.333,424.652,78.667,424.652,86.333C424.652,94,424.652,101,424.652,104.5L424.652,108" id="mermaid-1796789248481-L_T1_R_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_T1_R_0" data-points="W3sieCI6NDI0LjY1MjM0Mzc1LCJ5Ijo2Mn0seyJ4Ijo0MjQuNjUyMzQzNzUsInkiOjg3fSx7IngiOjQyNC42NTIzNDM3NSwieSI6MTEyfV0=" data-look="classic" marker-end="url(#mermaid-1796789248481_flowchart-v2-pointEnd)"></path><path d="M93.862,166L93.061,170.167C92.26,174.333,90.657,182.667,90.531,190.345C90.405,198.024,91.756,205.048,92.432,208.56L93.107,212.072" id="mermaid-1796789248481-L_T2_LF_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_T2_LF_0" data-points="W3sieCI6OTMuODYyMzc5ODA3NjkyMywieSI6MTY2fSx7IngiOjg5LjA1NDY4NzUsInkiOjE5MX0seyJ4Ijo5My44NjIzNzk4MDc2OTIzLCJ5IjoyMTZ9XQ==" data-look="classic" marker-end="url(#mermaid-1796789248481_flowchart-v2-pointEnd)"></path><path d="M163.942,166L173.956,170.167C183.969,174.333,203.996,182.667,221.823,190.704C239.651,198.741,255.278,206.483,263.091,210.354L270.905,214.224" id="mermaid-1796789248481-L_T2_LB_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_T2_LB_0" data-points="W3sieCI6MTYzLjk0MjMwNzY5MjMwNzY4LCJ5IjoxNjZ9LHsieCI6MjI0LjAyMzQzNzUsInkiOjE5MX0seyJ4IjoyNzQuNDg5MTgyNjkyMzA3NywieSI6MjE2fV0=" data-look="classic" marker-end="url(#mermaid-1796789248481_flowchart-v2-pointEnd)"></path><path d="M482.467,166L491.39,170.167C500.312,174.333,518.156,182.667,527.078,190.333C536,198,536,205,536,208.5L536,212" id="mermaid-1796789248481-L_R_Z_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_R_Z_0" data-points="W3sieCI6NDgyLjQ2NzQ3Mjk1NjczMDgsInkiOjE2Nn0seyJ4Ijo1MzYsInkiOjE5MX0seyJ4Ijo1MzYsInkiOjIxNn1d" data-look="classic" marker-end="url(#mermaid-1796789248481_flowchart-v2-pointEnd)"></path><path d="M323.793,162.772L303.831,167.476C283.87,172.181,243.947,181.591,216.171,190.166C188.396,198.741,172.769,206.483,164.956,210.354L157.142,214.224" id="mermaid-1796789248481-L_R_LF_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_R_LF_0" data-points="W3sieCI6MzIzLjc5Mjk2ODc1LCJ5IjoxNjIuNzcxNTMzNzkwMTI0MTJ9LHsieCI6MjA0LjAyMzQzNzUsInkiOjE5MX0seyJ4IjoxNTMuNTU3NjkyMzA3NjkyMzIsInkiOjIxNn1d" data-look="classic" marker-end="url(#mermaid-1796789248481_flowchart-v2-pointEnd)"></path><path d="M423.533,166L423.36,170.167C423.187,174.333,422.842,182.667,415.759,190.676C408.677,198.685,394.857,206.371,387.948,210.213L381.038,214.056" id="mermaid-1796789248481-L_R_LB_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_R_LB_0" data-points="W3sieCI6NDIzLjUzMjc1MjQwMzg0NjEzLCJ5IjoxNjZ9LHsieCI6NDIyLjQ5NjA5Mzc1LCJ5IjoxOTF9LHsieCI6Mzc3LjU0MjI5MjY2ODI2OTIsInkiOjIxNn1d" data-look="classic" marker-end="url(#mermaid-1796789248481_flowchart-v2-pointEnd)"></path><path d="M99.055,270L99.055,276.167C99.055,282.333,99.055,294.667,99.055,306.333C99.055,318,99.055,329,99.055,334.5L99.055,340" id="mermaid-1796789248481-L_LF_FS_0" class=" edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke:#dc2626;stroke-width:2px;fill:none;;;stroke:#dc2626;stroke-width:2px;fill:none" data-edge="true" data-et="edge" data-id="L_LF_FS_0" data-points="W3sieCI6OTkuMDU0Njg3NSwieSI6MjcwfSx7IngiOjk5LjA1NDY4NzUsInkiOjMwN30seyJ4Ijo5OS4wNTQ2ODc1LCJ5IjozNDR9XQ==" data-look="classic" marker-end="url(#mermaid-1796789248481_flowchart-v2-pointEnd__dc2626)"></path></g><g class="edgeLabels"><g class="edgeLabel"><g class="label" data-id="L_T1_R_0" transform="translate(0, 0)"><foreignobject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignobject></g></g><g class="edgeLabel"><g class="label" data-id="L_T2_LF_0" transform="translate(0, 0)"><foreignobject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignobject></g></g><g class="edgeLabel"><g class="label" data-id="L_T2_LB_0" transform="translate(0, 0)"><foreignobject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignobject></g></g><g class="edgeLabel"><g class="label" data-id="L_R_Z_0" transform="translate(0, 0)"><foreignobject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignobject></g></g><g class="edgeLabel"><g class="label" data-id="L_R_LF_0" transform="translate(0, 0)"><foreignobject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignobject></g></g><g class="edgeLabel"><g class="label" data-id="L_R_LB_0" transform="translate(0, 0)"><foreignobject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(99.0546875, 307)"><g class="label" data-id="L_LF_FS_0" transform="translate(-44.859375, -12)"><foreignobject width="89.71875" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>raw I/O leak</p></span></div></foreignobject></g></g></g><g class="nodes"><g class="node default shallow " id="mermaid-1796789248481-flowchart-T1-0" data-look="classic" transform="translate(424.65234375, 35)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#94a3b8 !important" x="-72.015625" y="-27" width="144.03125" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-42.015625, -12)"><rect></rect><foreignobject width="84.03125" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>router tests</p></span></div></foreignobject></g></g><g class="node default shallow " id="mermaid-1796789248481-flowchart-R-1" data-look="classic" transform="translate(424.65234375, 139)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#94a3b8 !important" x="-100.859375" y="-27" width="201.71875" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-70.859375, -12)"><rect></rect><foreignobject width="141.71875" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>compression_router</p></span></div></foreignobject></g></g><g class="node default shallow " id="mermaid-1796789248481-flowchart-T2-2" data-look="classic" transform="translate(99.0546875, 139)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#94a3b8 !important" x="-83.390625" y="-27" width="166.78125" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-53.390625, -12)"><rect></rect><foreignobject width="106.78125" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>lz4 codec tests</p></span></div></foreignobject></g></g><g class="node default leak " id="mermaid-1796789248481-flowchart-LF-3" data-look="classic" transform="translate(99.0546875, 243)"><rect class="basic label-container" style="fill:#fef2f2 !important;stroke:#dc2626 !important;stroke-width:2px !important" x="-91.0546875" y="-27" width="182.109375" height="54"></rect><g class="label" style="color:#991b1b !important" transform="translate(-61.0546875, -12)"><rect></rect><foreignobject width="122.109375" height="24"><div style="color: rgb(153, 27, 27) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#991b1b !important" class="nodeLabel "><p>lz4_frame_codec</p></span></div></foreignobject></g></g><g class="node default shallow " id="mermaid-1796789248481-flowchart-LB-5" data-look="classic" transform="translate(328.9921875, 243)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#94a3b8 !important" x="-88.8828125" y="-27" width="177.765625" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-58.8828125, -12)"><rect></rect><foreignobject width="117.765625" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>lz4_block_codec</p></span></div></foreignobject></g></g><g class="node default shallow " id="mermaid-1796789248481-flowchart-Z-7" data-look="classic" transform="translate(536, 243)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#94a3b8 !important" x="-68.125" y="-27" width="136.25" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-38.125, -12)"><rect></rect><foreignobject width="76.25" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>zlib_codec</p></span></div></foreignobject></g></g><g class="node default leak " id="mermaid-1796789248481-flowchart-FS-13" data-look="classic" transform="translate(99.0546875, 371)"><rect class="basic label-container" style="fill:#fef2f2 !important;stroke:#dc2626 !important;stroke-width:2px !important" x="-76.7109375" y="-27" width="153.421875" height="54"></rect><g class="label" style="color:#991b1b !important" transform="translate(-46.7109375, -12)"><rect></rect><foreignobject width="93.421875" height="24"><div style="color: rgb(153, 27, 27) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#991b1b !important" class="nodeLabel "><p>std::ifstream</p></span></div></foreignobject></g></g></g></g><marker id="mermaid-1796789248481_flowchart-v2-pointEnd__dc2626" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;" stroke="#dc2626" fill="#dc2626"></path></marker></g><defs><filter id="mermaid-1796789248481-drop-shadow" height="130%" width="130%"><fedropshadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><defs><filter id="mermaid-1796789248481-drop-shadow-small" height="150%" width="150%"><fedropshadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><lineargradient id="mermaid-1796789248481-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="hsl(0, 0%, 83.3333333333%)" stop-opacity="1"></stop><stop offset="100%" stop-color="hsl(0, 0%, 88.9215686275%)" stop-opacity="1"></stop></lineargradient></svg></pre>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-stone-200 bg-white p-4 flex flex-col">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs uppercase tracking-wider font-semibold text-emerald-700">After</span>
+                <span class="text-xs text-slate-500 font-medium">1 deep payload-codec module</span>
+              </div>
+              <div class="mermaid-box">
+                <pre class="mermaid" data-processed="true"><svg id="mermaid-1796789248692" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" class="flowchart" style="max-width: 432.09375px;" viewBox="0 0 432.09375 452" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#mermaid-1796789248692{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1796789248692 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1796789248692 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#mermaid-1796789248692 .error-icon{fill:#552222;}#mermaid-1796789248692 .error-text{fill:#552222;stroke:#552222;}#mermaid-1796789248692 .edge-thickness-normal{stroke-width:1px;}#mermaid-1796789248692 .edge-thickness-thick{stroke-width:3.5px;}#mermaid-1796789248692 .edge-pattern-solid{stroke-dasharray:0;}#mermaid-1796789248692 .edge-thickness-invisible{stroke-width:0;fill:none;}#mermaid-1796789248692 .edge-pattern-dashed{stroke-dasharray:3;}#mermaid-1796789248692 .edge-pattern-dotted{stroke-dasharray:2;}#mermaid-1796789248692 .marker{fill:#666;stroke:#666;}#mermaid-1796789248692 .marker.cross{stroke:#666;}#mermaid-1796789248692 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#mermaid-1796789248692 p{margin:0;}#mermaid-1796789248692 .label{font-family:"trebuchet ms",verdana,arial,sans-serif;color:#000000;}#mermaid-1796789248692 .cluster-label text{fill:#333;}#mermaid-1796789248692 .cluster-label span{color:#333;}#mermaid-1796789248692 .cluster-label span p{background-color:transparent;}#mermaid-1796789248692 .label text,#mermaid-1796789248692 span{fill:#000000;color:#000000;}#mermaid-1796789248692 .node rect,#mermaid-1796789248692 .node circle,#mermaid-1796789248692 .node ellipse,#mermaid-1796789248692 .node polygon,#mermaid-1796789248692 .node path{fill:#eee;stroke:#999;stroke-width:1px;}#mermaid-1796789248692 .rough-node .label text,#mermaid-1796789248692 .node .label text,#mermaid-1796789248692 .image-shape .label,#mermaid-1796789248692 .icon-shape .label{text-anchor:middle;}#mermaid-1796789248692 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#mermaid-1796789248692 .rough-node .label,#mermaid-1796789248692 .node .label,#mermaid-1796789248692 .image-shape .label,#mermaid-1796789248692 .icon-shape .label{text-align:center;}#mermaid-1796789248692 .node.clickable{cursor:pointer;}#mermaid-1796789248692 .root .anchor path{fill:#666!important;stroke-width:0;stroke:#666;}#mermaid-1796789248692 .arrowheadPath{fill:#333333;}#mermaid-1796789248692 .edgePaths .path{stroke:#666;stroke-width:1px;}#mermaid-1796789248692 .flowchart-link{stroke:#666;fill:none;}#mermaid-1796789248692 .edgeLabel{background-color:white;text-align:center;}#mermaid-1796789248692 .edgeLabel p{background-color:white;}#mermaid-1796789248692 .edgeLabel rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1796789248692 .labelBkg{background-color:rgba(255, 255, 255, 0.5);}#mermaid-1796789248692 .cluster rect{fill:hsl(0, 0%, 98.9215686275%);stroke:#707070;stroke-width:1px;}#mermaid-1796789248692 .cluster text{fill:#333;}#mermaid-1796789248692 .cluster span{color:#333;}#mermaid-1796789248692 .node .collapsed-indicator{fill:#707070;stroke:none;opacity:0.6;}#mermaid-1796789248692 .node .collapsed-separator{stroke:#707070;stroke-width:0.75px;}#mermaid-1796789248692 div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:12px;background:hsl(-160, 0%, 93.3333333333%);border:1px solid #707070;border-radius:2px;pointer-events:none;z-index:100;}#mermaid-1796789248692 .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#000000;}#mermaid-1796789248692 rect.text{fill:none;stroke-width:0;}#mermaid-1796789248692 .icon-shape,#mermaid-1796789248692 .image-shape{background-color:white;text-align:center;}#mermaid-1796789248692 .icon-shape p,#mermaid-1796789248692 .image-shape p{background-color:white;padding:2px;}#mermaid-1796789248692 .icon-shape .label rect,#mermaid-1796789248692 .image-shape .label rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1796789248692 .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#mermaid-1796789248692 .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#mermaid-1796789248692 .node .neo-node{stroke:#999;}#mermaid-1796789248692 [data-look="neo"].node rect,#mermaid-1796789248692 [data-look="neo"].cluster rect,#mermaid-1796789248692 [data-look="neo"].node polygon{stroke:url(#mermaid-1796789248692-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248692 [data-look="neo"].swimlane.cluster rect{filter:none;}#mermaid-1796789248692 [data-look="neo"].node path{stroke:url(#mermaid-1796789248692-gradient);stroke-width:1px;}#mermaid-1796789248692 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248692 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#mermaid-1796789248692 [data-look="neo"].node circle{stroke:url(#mermaid-1796789248692-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248692 [data-look="neo"].node circle .state-start{fill:#000000;}#mermaid-1796789248692 [data-look="neo"].icon-shape .icon{fill:url(#mermaid-1796789248692-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248692 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#mermaid-1796789248692-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796789248692 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}#mermaid-1796789248692 .caller&gt;*{fill:rgb(255, 255, 255)!important;stroke:rgb(148, 163, 184)!important;color:rgb(15, 23, 42)!important;}#mermaid-1796789248692 .caller span{fill:rgb(255, 255, 255)!important;stroke:rgb(148, 163, 184)!important;color:rgb(15, 23, 42)!important;}#mermaid-1796789248692 .caller tspan{fill:rgb(15, 23, 42)!important;}#mermaid-1796789248692 .internal&gt;*{fill:rgb(30, 41, 59)!important;stroke:rgb(71, 85, 105)!important;color:rgb(203, 213, 225)!important;}#mermaid-1796789248692 .internal span{fill:rgb(30, 41, 59)!important;stroke:rgb(71, 85, 105)!important;color:rgb(203, 213, 225)!important;}#mermaid-1796789248692 .internal tspan{fill:rgb(203, 213, 225)!important;}</style><g><marker id="mermaid-1796789248692_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796789248692_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796789248692_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796789248692_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></polygon></marker><marker id="mermaid-1796789248692_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1796789248692_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1796789248692_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1796789248692_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1796789248692_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796789248692_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796789248692_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"></path></marker><marker id="mermaid-1796789248692_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"></path></marker><g class="root"><g class="clusters"></g><g class="edgePaths"><path d="M88.383,62L88.383,66.167C88.383,70.333,88.383,78.667,90.578,86.431C92.772,94.195,97.162,101.39,99.357,104.988L101.551,108.585" id="mermaid-1796789248692-L_C_PC_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_C_PC_0" data-points="W3sieCI6ODguMzgyODEyNSwieSI6NjJ9LHsieCI6ODguMzgyODEyNSwieSI6ODd9LHsieCI6MTAzLjYzNDU3MTMzNTA3ODUzLCJ5IjoxMTJ9XQ==" data-look="classic" marker-end="url(#mermaid-1796789248692_flowchart-v2-pointEnd)"></path><path d="M321.43,62L321.43,66.167C321.43,70.333,321.43,78.667,319.235,86.431C317.04,94.195,312.651,101.39,310.456,104.988L308.261,108.585" id="mermaid-1796789248692-L_T_PC_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_T_PC_0" data-points="W3sieCI6MzIxLjQyOTY4NzUsInkiOjYyfSx7IngiOjMyMS40Mjk2ODc1LCJ5Ijo4N30seyJ4IjozMDYuMTc3OTI4NjY0OTIxNDcsInkiOjExMn1d" data-look="classic" marker-end="url(#mermaid-1796789248692_flowchart-v2-pointEnd)"></path></g><g class="edgeLabels"><g class="edgeLabel"><g class="label" data-id="L_C_PC_0" transform="translate(0, 0)"><foreignobject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignobject></g></g><g class="edgeLabel"><g class="label" data-id="L_T_PC_0" transform="translate(0, 0)"><foreignobject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignobject></g></g></g><g class="nodes"><g class="root" transform="translate(77.21875, 104)"><g class="clusters"><g class="cluster " id="mermaid-1796789248692-PC" data-look="classic"><rect style="fill:#0f172a !important;stroke:#0f172a !important;stroke-width:2px !important" x="8" y="8" width="239.375" height="332"></rect><g class="cluster-label " transform="translate(20.2421875, 8)"><foreignobject width="214.890625" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5;"><span class="nodeLabel " style="color:#f8fafc !important"><p>payload_codec · deep module</p></span></div></foreignobject></g></g></g><g class="edgePaths"></g><g class="edgeLabels"></g><g class="nodes"><g class="node default internal " id="mermaid-1796789248692-flowchart-ZI-4" data-look="classic" transform="translate(127.6875, 70)"><rect class="basic label-container" style="fill:#1e293b !important;stroke:#475569 !important" x="-61.046875" y="-27" width="122.09375" height="54"></rect><g class="label" style="color:#cbd5e1 !important" transform="translate(-31.046875, -12)"><rect></rect><foreignobject width="62.09375" height="24"><div style="color: rgb(203, 213, 225) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#cbd5e1 !important" class="nodeLabel "><p>zlib impl</p></span></div></foreignobject></g></g><g class="node default internal" id="mermaid-1796789248692-flowchart-LFI-5" data-look="classic" transform="translate(127.6875, 174)"><rect class="basic label-container" style="fill:#1e293b !important;stroke:#475569 !important" x="-82.1875" y="-27" width="164.375" height="54"></rect><g class="label" style="color:#cbd5e1 !important" transform="translate(-52.1875, -12)"><rect></rect><foreignobject width="104.375" height="24"><div style="color: rgb(203, 213, 225) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#cbd5e1 !important" class="nodeLabel "><p>lz4 frame impl</p></span></div></foreignobject></g></g><g class="node default internal " id="mermaid-1796789248692-flowchart-LBI-6" data-look="classic" transform="translate(127.6875, 278)"><rect class="basic label-container" style="fill:#1e293b !important;stroke:#475569 !important" x="-80.015625" y="-27" width="160.03125" height="54"></rect><g class="label" style="color:#cbd5e1 !important" transform="translate(-50.015625, -12)"><rect></rect><foreignobject width="100.03125" height="24"><div style="color: rgb(203, 213, 225) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#cbd5e1 !important" class="nodeLabel "><p>lz4 block impl</p></span></div></foreignobject></g></g></g></g><g class="node default caller " id="mermaid-1796789248692-flowchart-C-0" data-look="classic" transform="translate(88.3828125, 35)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#94a3b8 !important" x="-80.3828125" y="-27" width="160.765625" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-50.3828125, -12)"><rect></rect><foreignobject width="100.765625" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>format callers</p></span></div></foreignobject></g></g><g class="node default caller " id="mermaid-1796789248692-flowchart-T-2" data-look="classic" transform="translate(321.4296875, 35)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#94a3b8 !important" x="-102.6640625" y="-27" width="205.328125" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-72.6640625, -12)"><rect></rect><foreignobject width="145.328125" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>one codec test suite</p></span></div></foreignobject></g></g></g></g></g><defs><filter id="mermaid-1796789248692-drop-shadow" height="130%" width="130%"><fedropshadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><defs><filter id="mermaid-1796789248692-drop-shadow-small" height="150%" width="150%"><fedropshadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><lineargradient id="mermaid-1796789248692-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="hsl(0, 0%, 83.3333333333%)" stop-opacity="1"></stop><stop offset="100%" stop-color="hsl(0, 0%, 88.9215686275%)" stop-opacity="1"></stop></lineargradient></svg></pre>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2 border-t border-stone-100 text-sm">
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Problem</h3>
+              <p class="text-slate-700 leading-relaxed">
+                Three single-caller codec modules expose separate seams behind a pass-through router, splitting codec tests across two seams and leaking raw <code class="font-mono text-xs bg-stone-100 px-1 py-0.5 rounded">std::ifstream</code> I/O into the LZ4 frame implementation.
+              </p>
+            </div>
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Solution</h3>
+              <p class="text-slate-700 leading-relaxed">
+                Hide the zlib, LZ4-frame, and LZ4-block implementations privately behind one deep payload-codec module (keeping LZ4 frame and raw block separate internally) and consolidate codec tests onto that single interface.
+              </p>
+            </div>
+            <div>
+              <h3 class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Wins</h3>
+              <ul class="space-y-1 text-slate-700 list-disc list-inside">
+                <li>Delete 3 single-caller codec seams</li>
+                <li>Locality: std::ifstream leaves LZ4 frame</li>
+                <li>One codec interface for all tests</li>
+                <li>Remove duplicated test harness code</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- Top Recommendation -->
+      <section id="top-recommendation" class="deep rounded-xl border-2 border-slate-900 p-8 text-white shadow-md">
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-6">
+          <div class="space-y-2 max-w-3xl">
+            <div class="text-xs uppercase tracking-wider font-semibold text-emerald-300">Top recommendation</div>
+            <h2 class="font-serif text-2xl md:text-3xl font-semibold text-white">
+              Unify host-file and payload-streaming I/O behind one stable session module
+            </h2>
+            <p class="text-slate-300 text-sm md:text-base leading-relaxed">
+              It targets the highest-churn cross-format hot spot, eliminates fourfold <code class="font-mono text-xs bg-white/10 px-1.5 py-0.5 rounded text-slate-100">std::ifstream</code> error-handling duplication alongside dead seams and <code class="font-mono text-xs bg-white/10 px-1.5 py-0.5 rounded text-slate-100">archive_reader::open</code>'s double-open, and directly unlocks decoupling host I/O from the payload codec module.
+            </p>
+          </div>
+          <a href="file:///C:/Users/evild/AppData/Local/Temp/architecture-review-20261208-200319.html#candidate-1" class="shrink-0 inline-flex items-center justify-center rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm px-5 py-2.5 transition-colors">
+            Jump to Candidate 01 ↑
+          </a>
+        </div>
+      </section>
+    </main>
+  
+
+<div class="mermaidTooltip" style="opacity: 0; position: absolute; text-align: center; max-width: 200px; padding: 2px; font-size: 12px; background: rgb(255, 255, 222); border: 1px solid rgb(51, 51, 51); border-radius: 2px; pointer-events: none; z-index: 100;"></div></body></html>
