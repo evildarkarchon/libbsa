@@ -56,12 +56,12 @@ result<detail::host_file_path> resolve_tes3_source_path(std::string_view host_pa
 }
 
 result<std::uint32_t> disk_payload_size(const detail::host_file_path& host_path) {
-    auto size = detail::inspect_host_file_size(host_path, tes3_prepare_source_context);
-    if (!size) {
-        return size.error();
+    auto observation = detail::host_file_observation::open(host_path, tes3_prepare_source_context);
+    if (!observation) {
+        return observation.error();
     }
 
-    return checked_u32(size.value(), "TES3 BSA disk source size");
+    return checked_u32(observation.value().size(), "TES3 BSA disk source size");
 }
 
 }  // namespace

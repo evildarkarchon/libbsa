@@ -253,8 +253,8 @@ result<std::vector<entry_metadata>> materialize_entries(
 
 }  // namespace
 
-result<opened_ba2_archive> materialize_ba2_dx10_archive(const ba2_archive_source& source,
-                                                        const ba2_archive_header& header) {
+result<opened_ba2_archive> materialize_ba2_dx10_archive(
+    const detail::host_file_observation& observation, const ba2_archive_header& header) {
     if (!header.profile().is_dx10()) {
         return error{error_code::unsupported, "BA2 Archive Header is not DX10"};
     }
@@ -264,8 +264,8 @@ result<opened_ba2_archive> materialize_ba2_dx10_archive(const ba2_archive_source
     // the reference layout unreadable: with the filename table written after the
     // payloads, FileTableOffset - HeaderSize spans the whole payload area.
     std::uint64_t records_end = 0U;
-    auto records = read_ba2_dx10_records(source, header.profile().header_size(),
-                                         header.file_count(), source.size(), records_end);
+    auto records = read_ba2_dx10_records(observation, header.profile().header_size(),
+                                         header.file_count(), observation.size(), records_end);
     if (!records) {
         return records.error();
     }
@@ -278,8 +278,8 @@ result<opened_ba2_archive> materialize_ba2_dx10_archive(const ba2_archive_source
     // BSArchPro writes the DX10 filename table after every payload, so the table
     // is bounded by the archive rather than by the first payload offset. It is
     // count-delimited, so padding after the last encoded name is never read.
-    auto materialization =
-        ba2_metadata_materialization::create(source, header, records_end, dx10_metadata_wording);
+    auto materialization = ba2_metadata_materialization::create(observation, header, records_end,
+                                                                dx10_metadata_wording);
     if (!materialization) {
         return materialization.error();
     }

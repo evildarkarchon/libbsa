@@ -149,8 +149,8 @@ result<std::vector<entry_metadata>> materialize_entries(
 
 }  // namespace
 
-result<opened_ba2_archive> materialize_ba2_gnrl_archive(const ba2_archive_source& source,
-                                                        const ba2_archive_header& header) {
+result<opened_ba2_archive> materialize_ba2_gnrl_archive(
+    const detail::host_file_observation& observation, const ba2_archive_header& header) {
     if (!header.profile().is_gnrl()) {
         return error{error_code::unsupported, "BA2 Archive Header is not GNRL"};
     }
@@ -167,8 +167,8 @@ result<opened_ba2_archive> materialize_ba2_gnrl_archive(const ba2_archive_source
                      "BA2 GNRL FileTableOffset is outside the metadata span"};
     }
 
-    auto record_bytes =
-        source.read_exact(header.profile().header_size(), records_size, "BA2 GNRL record table");
+    auto record_bytes = observation.read(detail::observed_range{
+        header.profile().header_size(), records_size, "BA2 GNRL record table"});
     if (!record_bytes) {
         return record_bytes.error();
     }
@@ -179,12 +179,12 @@ result<opened_ba2_archive> materialize_ba2_gnrl_archive(const ba2_archive_source
     }
 
     // The writer-required BA2 layout can place payload bytes before the final
-    // filename table, so the stable source reads exactly file_count
+    // filename table, so the observation reads exactly file_count
     // length-prefixed names from FileTableOffset instead of deriving a table
     // size from the first payload offset. This preserves bounded open behavior
     // for both sparse payloads and end tables.
-    auto materialization =
-        ba2_metadata_materialization::create(source, header, records_end, gnrl_metadata_wording);
+    auto materialization = ba2_metadata_materialization::create(observation, header, records_end,
+                                                                gnrl_metadata_wording);
     if (!materialization) {
         return materialization.error();
     }

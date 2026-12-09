@@ -4,13 +4,12 @@
 #include <detail/host_file.hpp>
 #include <detail/payload_stream.hpp>
 
+#include <array>
 #include <cstddef>
 #include <span>
 
 namespace libbsa::formats::bsa {
 namespace {
-
-constexpr std::size_t extraction_chunk_size = 64U * 1024U;
 
 detail::host_file_context tes4_extraction_host_context() noexcept {
     return detail::host_file_context{"failed to open archive host path for TES4 BSA extraction",
@@ -41,8 +40,8 @@ detail::compression_method compression_method_for(entry_compression compression)
     return detail::compression_method::none;
 }
 
-result<void> extract_file_payload(std::ifstream& input, const entry_metadata& entry,
-                                  payload_sink& sink) {
+result<void> extract_file_payload(const detail::host_file_observation& observation,
+                                  const entry_metadata& entry, payload_sink& sink) {
     if (entry.embedded_name_prefix_size > entry.stored_size) {
         return error{error_code::format_error,
                      "TES4 BSA embedded-name prefix exceeds stored payload"};
@@ -53,21 +52,22 @@ result<void> extract_file_payload(std::ifstream& input, const entry_metadata& en
     }
     const auto payload_size = entry.stored_size - entry.embedded_name_prefix_size;
     if (entry.compression == entry_compression::none) {
-        return detail::stream_payload_range(input, payload_offset, payload_size, sink,
-                                            extraction_chunk_size, "TES4 BSA payload");
+        return observation.stream(
+            detail::observed_range{payload_offset, payload_size, "TES4 BSA payload"},
+            detail::payload_sink_consumer{sink, "TES4 BSA payload"});
     }
     if (payload_size < 4U) {
         return error{error_code::format_error,
                      "TES4 BSA compressed payload size prefix is truncated"};
     }
 
-    auto expected_size_bytes = detail::read_payload_bytes_at(
-        input, payload_offset, 4U, "TES4 BSA compressed payload size prefix");
-    if (!expected_size_bytes) {
-        return expected_size_bytes.error();
+    std::array<std::byte, 4U> expected_size_bytes{};
+    auto read_prefix = observation.read_into(payload_offset, expected_size_bytes,
+                                             "TES4 BSA compressed payload size prefix");
+    if (!read_prefix) {
+        return read_prefix.error();
     }
-    const auto expected_size = read_u32_le(std::span<const std::byte>{
-        expected_size_bytes.value().data(), expected_size_bytes.value().size()});
+    const auto expected_size = read_u32_le(expected_size_bytes);
     if (expected_size != entry.raw_size) {
         return error{error_code::format_error,
                      "TES4 BSA compressed payload size prefix does not match metadata"};
@@ -78,20 +78,22 @@ result<void> extract_file_payload(std::ifstream& input, const entry_metadata& en
         return error{error_code::format_error, "TES4 BSA compressed payload offset overflows"};
     }
     return detail::decompress_payload_exact_to_sink(
-        compression_method_for(entry.compression), input, compressed_payload_offset,
-        payload_size - 4U, expected_size, sink, extraction_chunk_size,
-        "TES4 BSA compressed payload");
+        compression_method_for(entry.compression), observation,
+        detail::observed_range{compressed_payload_offset, payload_size - 4U,
+                               "TES4 BSA compressed payload"},
+        expected_size, sink);
 }
 
 }  // namespace
 
 result<void> extract_tes4_bsa_payload_from_file(const detail::host_file_path& host_path,
                                                 const entry_metadata& entry, payload_sink& sink) {
-    auto input = detail::open_host_file(host_path, tes4_extraction_host_context());
-    if (!input) {
-        return input.error();
+    auto observation =
+        detail::host_file_observation::open(host_path, tes4_extraction_host_context());
+    if (!observation) {
+        return observation.error();
     }
-    return extract_file_payload(input.value(), entry, sink);
+    return extract_file_payload(observation.value(), entry, sink);
 }
 
 }  // namespace libbsa::formats::bsa

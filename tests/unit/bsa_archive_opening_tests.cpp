@@ -1,5 +1,9 @@
 #include <libbsa/libbsa.hpp>
 
+#include "formats/bsa/bsa_archive_opening.hpp"
+
+#include <detail/host_file.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 #ifndef NOMINMAX
@@ -21,6 +25,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -235,4 +240,44 @@ TEST_CASE("BSA Archive Opening reports unsupported TES4 versions before fixed he
         const scoped_handle exclusive_writer{archive.path(), GENERIC_WRITE | DELETE, 0U};
         CHECK(exclusive_writer.valid());
     }
+}
+
+TEST_CASE(
+    "BSA Archive Opening consumes an existing Host File Observation and releases it on return",
+    "[unit][fixture][bsa_archive_opening][windows_sharing]") {
+    constexpr libbsa::detail::host_file_context context{
+        "failed to open test BSA observation", "failed to inspect test BSA observation",
+        "failed to read test BSA observation", "test BSA observation changed",
+        "test BSA observation"};
+
+    for (const auto filename : supported_fixtures) {
+        INFO(filename);
+        temporary_archive archive;
+        archive.copy_generated(filename);
+
+        auto observation =
+            libbsa::detail::host_file_observation::open_native(archive.path(), context);
+        REQUIRE(observation.has_value());
+
+        auto opened = libbsa::formats::bsa::open_bsa_archive(std::move(observation).value());
+        REQUIRE(opened.has_value());
+        CHECK_FALSE(opened.value().entries.empty());
+
+        const scoped_handle exclusive_writer{archive.path(), GENERIC_WRITE | DELETE, 0U};
+        CHECK(exclusive_writer.valid());
+    }
+
+    temporary_archive invalid_archive;
+    const std::array<std::byte, 4U> bad_magic{std::byte{'N'}, std::byte{'O'}, std::byte{'P'},
+                                              std::byte{'E'}};
+    invalid_archive.write(bad_magic);
+    auto observation =
+        libbsa::detail::host_file_observation::open_native(invalid_archive.path(), context);
+    REQUIRE(observation.has_value());
+
+    auto opened = libbsa::formats::bsa::open_bsa_archive(std::move(observation).value());
+    REQUIRE_FALSE(opened.has_value());
+    CHECK(opened.error().code == libbsa::error_code::unsupported);
+    const scoped_handle exclusive_writer{invalid_archive.path(), GENERIC_WRITE | DELETE, 0U};
+    CHECK(exclusive_writer.valid());
 }

@@ -7,7 +7,6 @@
 #include <detail/zlib_codec.hpp>
 
 #include <algorithm>
-#include <fstream>
 #include <string>
 
 namespace libbsa::detail {
@@ -63,37 +62,38 @@ result<std::vector<std::byte>> decompress_payload_exact(compression_method metho
     return unsupported_method_error();
 }
 
-result<void> decompress_payload_exact_to_sink(compression_method method, std::ifstream& input,
-                                              std::uint64_t compressed_offset,
-                                              std::uint64_t compressed_size,
+result<void> decompress_payload_exact_to_sink(compression_method method,
+                                              const host_file_observation& source,
+                                              observed_range stored_range,
                                               std::uint64_t expected_size,
-                                              libbsa::payload_sink& sink, std::size_t chunk_size,
-                                              std::string_view description) {
+                                              libbsa::payload_sink& sink, std::size_t chunk_size) {
     if (chunk_size == 0U) {
         return libbsa::error{libbsa::error_code::invalid_argument,
-                             std::string{description} + " chunk size must be nonzero"};
+                             std::string{stored_range.description} + " chunk size must be nonzero"};
     }
 
     switch (method) {
         case compression_method::none:
-            if (compressed_size != expected_size) {
+            if (stored_range.size != expected_size) {
                 return libbsa::error{libbsa::error_code::format_error,
                                      "uncompressed payload size did not match metadata"};
             }
-            return stream_payload_range(input, compressed_offset, compressed_size, sink, chunk_size,
-                                        description);
+            return source.stream(stored_range,
+                                 payload_sink_consumer{sink, stored_range.description}, chunk_size);
         case compression_method::lz4_frame:
-            return decompress_lz4_frame_exact_to_sink(input, compressed_offset, compressed_size,
-                                                      expected_size, sink, chunk_size, description);
+            return decompress_lz4_frame_exact_to_sink(
+                expected_size, sink, chunk_size, stored_range.description,
+                [&](chunk_consumer_ref consume) -> result<void> {
+                    return source.stream(stored_range, consume, chunk_size);
+                });
         case compression_method::zlib:
         case compression_method::lz4_block: {
             auto checked_size = checked_materialized_payload_size(
-                expected_size, std::string{description} + " decoded payload");
+                expected_size, std::string{stored_range.description} + " decoded payload");
             if (!checked_size) {
                 return checked_size.error();
             }
-            auto stored =
-                read_payload_bytes_at(input, compressed_offset, compressed_size, description);
+            auto stored = source.read(stored_range);
             if (!stored) {
                 return stored.error();
             }
@@ -101,7 +101,8 @@ result<void> decompress_payload_exact_to_sink(compression_method method, std::if
             if (!decoded) {
                 return decoded.error();
             }
-            return write_payload_chunks(sink, decoded.value(), chunk_size, description);
+            return write_payload_chunks(sink, decoded.value(), chunk_size,
+                                        stored_range.description);
         }
     }
     return unsupported_method_error();

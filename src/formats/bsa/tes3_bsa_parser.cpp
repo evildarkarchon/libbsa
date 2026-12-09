@@ -6,6 +6,7 @@
 #include <detail/parser_primitives.hpp>
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <optional>
 #include <span>
@@ -408,17 +409,19 @@ result<opened_bsa_archive> parse_tes3_bsa_archive_impl(std::span<const std::byte
 
 }  // namespace
 
-result<opened_bsa_archive> materialize_tes3_bsa_archive(const bsa_archive_source& source) {
-    const auto archive_size = source.size();
+result<opened_bsa_archive> materialize_tes3_bsa_archive(
+    const detail::host_file_observation& observation) {
+    const auto archive_size = observation.size();
     if (archive_size > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max())) {
         return error{error_code::format_error, "TES3 BSA archive exceeds platform limits"};
     }
 
-    auto header_bytes = source.read_exact(0U, fixed_header_size, "TES3 BSA fixed header");
-    if (!header_bytes) {
-        return header_bytes.error();
+    std::array<std::byte, fixed_header_size> header_bytes{};
+    auto header_read = observation.read_into(0U, header_bytes, "TES3 BSA fixed header");
+    if (!header_read) {
+        return header_read.error();
     }
-    detail::binary_reader header_reader{header_bytes.value()};
+    detail::binary_reader header_reader{header_bytes};
     auto header = read_header(header_reader);
     if (!header) {
         return header.error();
@@ -432,7 +435,7 @@ result<opened_bsa_archive> materialize_tes3_bsa_archive(const bsa_archive_source
     if (!table_size) {
         return table_size.error();
     }
-    auto table_bytes = source.read_exact(0U, table_size.value(), "TES3 BSA metadata table");
+    auto table_bytes = observation.read({0U, table_size.value(), "TES3 BSA metadata table"});
     if (!table_bytes) {
         return table_bytes.error();
     }

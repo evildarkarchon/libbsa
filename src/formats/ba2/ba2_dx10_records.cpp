@@ -6,32 +6,38 @@
 #include <detail/parser_primitives.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <limits>
+#include <span>
 #include <utility>
 
 namespace libbsa::formats::ba2 {
 
-result<std::vector<ba2_dx10_record>> read_ba2_dx10_records(const ba2_archive_source& source,
-                                                           std::uint64_t table_offset,
-                                                           std::uint32_t file_count,
-                                                           std::uint64_t archive_size,
-                                                           std::uint64_t& table_end) {
+result<std::vector<ba2_dx10_record>> read_ba2_dx10_records(
+    const detail::host_file_observation& observation, std::uint64_t table_offset,
+    std::uint32_t file_count, std::uint64_t archive_size, std::uint64_t& table_end) {
     std::vector<ba2_dx10_record> records;
     auto reserved = detail::reserve_metadata_vector(records, file_count, "BA2 DX10 records");
     if (!reserved) {
         return reserved.error();
     }
+    constexpr std::size_t max_chunk_table_bytes =
+        static_cast<std::size_t>(std::numeric_limits<std::uint8_t>::max()) *
+        ba2_dx10_chunk_header_size;
+    std::array<std::byte, ba2_dx10_record_size> fixed_bytes{};
+    std::array<std::byte, max_chunk_table_bytes> chunk_buffer{};
     std::uint64_t aggregate_chunk_count = 0;
     std::uint64_t cursor = table_offset;
     for (std::uint32_t index = 0; index < file_count; ++index) {
         if (!detail::span_fits_u64(cursor, ba2_dx10_record_size, archive_size)) {
             return error{error_code::format_error, "BA2 DX10 record table is truncated"};
         }
-        auto fixed_bytes = source.read_exact(cursor, ba2_dx10_record_size, "BA2 DX10 record");
-        if (!fixed_bytes) {
-            return fixed_bytes.error();
+        auto fixed_read = observation.read_into(cursor, fixed_bytes, "BA2 DX10 record");
+        if (!fixed_read) {
+            return fixed_read.error();
         }
-        detail::binary_reader reader{fixed_bytes.value()};
+        detail::binary_reader reader{fixed_bytes};
 
         const auto name_hash = reader.read_u32_le();
         const auto extension_bytes = reader.read_bytes(4U);
@@ -76,12 +82,13 @@ result<std::vector<ba2_dx10_record>> read_ba2_dx10_records(const ba2_archive_sou
         if (!detail::span_fits_u64(cursor, chunk_bytes_size, archive_size)) {
             return error{error_code::format_error, "BA2 DX10 chunk table is truncated"};
         }
-        auto chunk_bytes = source.read_exact(cursor, static_cast<std::size_t>(chunk_bytes_size),
-                                             "BA2 DX10 chunk table");
-        if (!chunk_bytes) {
-            return chunk_bytes.error();
+        const auto chunk_span =
+            std::span<std::byte>{chunk_buffer.data(), static_cast<std::size_t>(chunk_bytes_size)};
+        auto chunk_read = observation.read_into(cursor, chunk_span, "BA2 DX10 chunk table");
+        if (!chunk_read) {
+            return chunk_read.error();
         }
-        detail::binary_reader chunk_reader{chunk_bytes.value()};
+        detail::binary_reader chunk_reader{chunk_span};
         cursor += chunk_bytes_size;
 
         std::array<std::byte, 4> extension{};

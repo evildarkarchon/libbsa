@@ -62,8 +62,8 @@ bool requested_entry_compression(bool archive_compressed,
 
 /// Prepares one GNRL entry from one coherent source observation.
 ///
-/// Disk-backed work opens exactly one stable session for sizing and either full
-/// compression input or transfer into a workspace-owned raw snapshot.
+/// Disk-backed work opens exactly one Host File Observation for sizing and either
+/// full compression input or transfer into a workspace-owned raw snapshot.
 result<ba2_gnrl_prepared_entry> prepare_entry(const ba2_profile& profile,
                                               const ba2_gnrl_writer_options& options,
                                               const ba2_gnrl_writer_entry& entry,
@@ -71,16 +71,16 @@ result<ba2_gnrl_prepared_entry> prepare_entry(const ba2_profile& profile,
                                               std::size_t preparation_index) {
     const bool archive_compressed = archive_default_compressed(options.compression);
     std::uint64_t source_size = entry.from_memory ? entry.memory_bytes.size() : 0U;
-    std::optional<detail::stable_host_file_session> disk_source;
+    std::optional<detail::host_file_observation> disk_source;
     if (!entry.from_memory) {
         auto source_path = resolve_ba2_gnrl_source_path(entry.host_path);
         if (!source_path) {
             return source_path.error();
         }
-        // The session denies writers and delete-capable handles until the
+        // The observation denies writers and delete-capable handles until the
         // authoritative bytes have become writer-owned final state.
-        auto opened = detail::stable_host_file_session::open(source_path.value(),
-                                                             ba2_gnrl_prepare_source_context);
+        auto opened = detail::host_file_observation::open(source_path.value(),
+                                                          ba2_gnrl_prepare_source_context);
         if (!opened) {
             return opened.error();
         }
@@ -114,7 +114,7 @@ result<ba2_gnrl_prepared_entry> prepare_entry(const ba2_profile& profile,
         std::span<const std::byte> raw_payload = entry.memory_bytes;
         std::vector<std::byte> disk_payload;
         if (!entry.from_memory) {
-            auto read = disk_source->read_exact(source_size);
+            auto read = disk_source->read(detail::whole_file{source_size});
             if (!read) {
                 return read.error();
             }
@@ -149,15 +149,16 @@ result<ba2_gnrl_prepared_entry> prepare_entry(const ba2_profile& profile,
         return identity.error();
     }
 
-    return ba2_gnrl_prepared_entry{identity.value().stored_path,
-                                   identity.value().canonical_path,
-                                   identity.value().extension,
-                                   identity.value().name_hash,
-                                   identity.value().directory_hash,
-                                   entry.options.record_flags.value_or(ba2_gnrl_record_flags_default),
-                                   packed_size,
-                                   raw_size.value(),
-                                   std::move(stored_payload)};
+    return ba2_gnrl_prepared_entry{
+        identity.value().stored_path,
+        identity.value().canonical_path,
+        identity.value().extension,
+        identity.value().name_hash,
+        identity.value().directory_hash,
+        entry.options.record_flags.value_or(ba2_gnrl_record_flags_default),
+        packed_size,
+        raw_size.value(),
+        std::move(stored_payload)};
 }
 
 }  // namespace

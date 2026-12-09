@@ -56,9 +56,13 @@ result<std::size_t> checked_size_t(std::uint64_t value, std::string_view descrip
 
 result<void> append_snapshot_bytes(std::vector<std::byte>& bytes,
                                    const ba2_dx10_subresource_snapshot& snapshot) {
-    return detail::for_each_host_file_chunk(
-        snapshot.snapshot_path, snapshot.size, ba2_dx10_snapshot_source_context,
-        [&](std::span<const std::byte> chunk) -> result<void> {
+    auto observation = detail::host_file_observation::open_native(snapshot.snapshot_path,
+                                                                  ba2_dx10_snapshot_source_context);
+    if (!observation) {
+        return observation.error();
+    }
+    return observation.value().stream(
+        detail::whole_file{snapshot.size}, [&](std::span<const std::byte> chunk) -> result<void> {
             return detail::append_byte_vector(bytes, chunk, "BA2 DX10 raw texture chunk bytes");
         });
 }

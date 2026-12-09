@@ -3,12 +3,12 @@
 #include <libbsa/result.hpp>
 
 #include <detail/host_file_path.hpp>
+#include <detail/payload_stream.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
-#include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -28,166 +28,148 @@ struct host_file_context {
 /// Default scratch-buffer size used when internal code streams host-file bytes.
 inline constexpr std::size_t host_file_chunk_size = 64U * 1024U;
 
-/// Owns one stable Windows observation of a resolved host file.
+/// Explicit byte range within an open `host_file_observation`.
+struct observed_range {
+    std::uint64_t offset;
+    std::uint64_t size;
+    std::string_view description;
+};
+
+/// Tag selecting a full-file read or stream over `[0, size())`, with an
+/// optional expected-size assertion and a mandatory end-of-file probe.
+struct whole_file {
+    /// Selects the entire observed file without an expected-size precondition.
+    constexpr whole_file() noexcept = default;
+
+    /// Selects the entire observed file, optionally requiring that the
+    /// observed size matches `expected`.
+    explicit constexpr whole_file(std::optional<std::uint64_t> expected) noexcept
+        : expected_size{expected} {}
+
+    std::optional<std::uint64_t> expected_size{std::nullopt};
+};
+
+/// Owns one stateless, stable Windows observation of a disk host file.
 ///
-/// The session opens with read sharing only, so concurrent readers remain
-/// compatible while writers and delete-capable handles are excluded for the
-/// entire observation. Sequential operations share one cursor; callers must
-/// explicitly rewind after a probe before reading or copying the whole source.
-class stable_host_file_session final {
+/// The observation opens with `GENERIC_READ` and `FILE_SHARE_READ` only, so
+/// concurrent readers remain compatible while writers and delete-capable
+/// handles are excluded for the observation lifetime. Every read carries an
+/// explicit 64-bit offset rather than mutating a shared file cursor.
+class host_file_observation final {
    public:
-    /// Opens and sizes one resolved host path without a second path observation.
-    static result<stable_host_file_session> open(const host_file_path& host_path,
-                                                 const host_file_context& context);
+    /// Opens, verifies as a disk file, and sizes one resolved host path.
+    static result<host_file_observation> open(const host_file_path& host_path,
+                                              const host_file_context& context);
+
+    /// Opens, verifies as a disk file, and sizes one already-native filesystem
+    /// path (such as an internal workspace path).
+    static result<host_file_observation> open_native(const std::filesystem::path& native_path,
+                                                     const host_file_context& context);
+
+    /// Rejects implicit conversions from narrow or raw strings to avoid the
+    /// Windows ANSI code-page trap; callers must resolve UTF-8 text via
+    /// `resolve_host_file_path` or pass a `std::filesystem::path` explicitly.
+    template <typename T>
+    static result<host_file_observation> open_native(const T&, const host_file_context&) = delete;
 
     /// Releases the owned Windows handle exactly once.
-    ~stable_host_file_session() noexcept;
+    ~host_file_observation() noexcept;
 
-    /// Stable observations cannot share ownership of one native handle.
-    stable_host_file_session(const stable_host_file_session&) = delete;
+    /// Host file observations cannot share ownership of one native handle.
+    host_file_observation(const host_file_observation&) = delete;
 
-    /// Stable observations cannot copy-assign native handle ownership.
-    stable_host_file_session& operator=(const stable_host_file_session&) = delete;
+    /// Host file observations cannot copy-assign native handle ownership.
+    host_file_observation& operator=(const host_file_observation&) = delete;
 
-    /// Transfers the stable observation from `other`.
-    stable_host_file_session(stable_host_file_session&& other) noexcept;
+    /// Transfers the host file observation from `other`.
+    host_file_observation(host_file_observation&& other) noexcept;
 
-    /// Releases the current observation, then transfers `other` into this session.
-    stable_host_file_session& operator=(stable_host_file_session&& other) noexcept;
+    /// Releases the current observation, then transfers `other` into this one.
+    host_file_observation& operator=(host_file_observation&& other) noexcept;
 
-    /// Returns the byte size observed through the owned handle at open time.
+    /// Returns the byte size observed through the owned handle at open time,
+    /// or zero if moved-from.
     [[nodiscard]] std::uint64_t size() const noexcept;
 
-    /// Reads at most `max_bytes` from the current sequential cursor.
-    result<std::vector<std::byte>> read_prefix(std::size_t max_bytes);
-
-    /// Reads one complete source of `expected_size` from the current cursor.
+    /// Materializes an explicit byte range within the observed file.
     ///
-    /// A size mismatch, short read, or trailing byte is reported through the
-    /// caller's `changed_error` diagnostic.
-    result<std::vector<std::byte>> read_exact(std::uint64_t expected_size);
+    /// Out-of-bounds spans and unallocatable sizes return `format_error`
+    /// mentioning `range.description`. OS read failures return `io_error` with
+    /// `read_error`, and in-bounds short reads return `io_error` with
+    /// `changed_error`.
+    [[nodiscard]] result<std::vector<std::byte>> read(observed_range range) const;
 
-    /// Reads an exact checked range without changing the sequential cursor.
+    /// Materializes the entire observed file `[0, size())` and proves no
+    /// trailing byte exists at offset `size()`.
     ///
-    /// `description` identifies allocation failures. Out-of-range and short
-    /// reads use the caller's source-change diagnostic so archive adapters can
-    /// perform their own format-range classification before delegating.
-    result<std::vector<std::byte>> read_exact_at(std::uint64_t offset, std::size_t count,
-                                                 std::string_view description) const;
+    /// An `expected_size` mismatch, short read, or trailing byte returns
+    /// `io_error` with `changed_error`.
+    [[nodiscard]] result<std::vector<std::byte>> read(whole_file target = {}) const;
 
-    /// Moves the shared sequential cursor back to the beginning of the source.
-    result<void> rewind();
-
-    /// Copies exactly `expected_size` sequential bytes through bounded chunks.
+    /// Reads an exact explicit byte range directly into `destination`.
     ///
-    /// Callback errors are returned unchanged. `chunk_size` must be non-zero,
-    /// and successful completion also proves that no trailing byte was present.
-    result<void> copy_exact(std::uint64_t expected_size,
-                            const std::function<result<void>(std::span<const std::byte>)>& callback,
-                            std::size_t chunk_size = host_file_chunk_size);
+    /// Out-of-bounds spans return `format_error` mentioning `description`.
+    /// Zero-length spans validate `offset <= size()` and perform no I/O.
+    [[nodiscard]] result<void> read_into(std::uint64_t offset, std::span<std::byte> destination,
+                                         std::string_view description) const;
+
+    /// Reads `min(size(), destination.size())` bytes from offset 0 into
+    /// `destination` and returns the byte count read.
+    [[nodiscard]] result<std::size_t> read_prefix_into(std::span<std::byte> destination) const;
+
+    /// Streams an explicit byte range to `consumer` in chunks bounded by
+    /// `chunk_size`.
+    ///
+    /// Zero-length ranges validate `range.offset <= size()`, perform no I/O,
+    /// and do not invoke `consumer`. Consumer errors propagate unchanged.
+    [[nodiscard]] result<void> stream(observed_range range, chunk_consumer_ref consumer,
+                                      std::size_t chunk_size = host_file_chunk_size) const;
+
+    /// Streams the entire observed file `[0, size())` to `consumer` in chunks
+    /// bounded by `chunk_size`, then probes offset `size()` for trailing bytes.
+    ///
+    /// Consumer errors propagate unchanged immediately. Even for 0-byte files,
+    /// the trailing-byte probe is executed.
+    [[nodiscard]] result<void> stream(whole_file target, chunk_consumer_ref consumer,
+                                      std::size_t chunk_size = host_file_chunk_size) const;
 
    private:
     /// Owns the diagnostics needed after the caller's context leaves scope.
-    struct session_diagnostics {
+    struct observation_diagnostics {
         std::string read_error;
         std::string changed_error;
         std::string allocation_description;
     };
 
-    /// Takes ownership of an already-opened and sized Windows handle.
-    stable_host_file_session(void* native_handle, std::uint64_t size,
-                             session_diagnostics diagnostics) noexcept;
+    /// Takes ownership of an already-opened, verified, and sized Windows handle.
+    host_file_observation(void* native_handle, std::uint64_t size,
+                          observation_diagnostics diagnostics) noexcept;
 
-    /// Releases the current handle, if any, and leaves the session moved-from.
+    /// Releases the current handle, if any, and leaves the observation moved-from.
     ///
     /// A close failure is intentionally ignored because ownership cannot be
     /// restored and destructors or move replacement have no useful recovery.
     void close() noexcept;
 
-    /// Rejects an expected size that differs from the handle observation.
-    result<void> validate_expected_size(std::uint64_t expected_size) const;
-
-    /// Fills one buffer from the current sequential cursor.
-    result<void> read_sequential_exact(std::span<std::byte> output);
-
-    /// Reads at most one native-call-sized span at an explicit source offset.
+    /// Reads at most one `DWORD`-bounded span at an explicit 64-bit offset.
     result<std::size_t> read_at_most(std::uint64_t offset, std::span<std::byte> output) const;
 
-    /// Proves that the current sequential cursor is exactly at end of source.
-    result<void> reject_trailing_byte();
+    /// Fills `output` completely starting at `offset`, failing on OS error or
+    /// unexpected short read.
+    result<void> read_exact_at_offset(std::uint64_t offset, std::span<std::byte> output) const;
+
+    /// Streams a pre-validated byte range in bounded chunks.
+    result<void> stream_checked_range(std::uint64_t offset, std::uint64_t count,
+                                      std::string_view allocation_description,
+                                      chunk_consumer_ref consumer, std::size_t chunk_size) const;
+
+    /// Probes offset `offset` to prove that no trailing byte exists beyond the
+    /// observed size.
+    result<void> reject_trailing_byte_at(std::uint64_t offset) const;
 
     void* native_handle_{nullptr};
     std::uint64_t size_{0U};
-    std::uint64_t sequential_offset_{0U};
-    session_diagnostics diagnostics_;
+    observation_diagnostics diagnostics_;
 };
-
-/// Opens a host file through the shared filesystem boundary using caller-owned
-/// diagnostics.
-result<std::ifstream> open_host_file(const std::filesystem::path& host_path,
-                                     const host_file_context& context);
-
-/// Opens a resolved host file while preserving the caller's original UTF-8 text
-/// for diagnostics only.
-result<std::ifstream> open_host_file(const host_file_path& host_path,
-                                     const host_file_context& context);
-
-/// Returns the current byte size of a regular host file using caller-owned
-/// diagnostics.
-result<std::uint64_t> inspect_host_file_size(const std::filesystem::path& host_path,
-                                             const host_file_context& context);
-
-/// Returns the current byte size of a resolved host file without reopening from
-/// raw caller text.
-result<std::uint64_t> inspect_host_file_size(const host_file_path& host_path,
-                                             const host_file_context& context);
-
-/// Reads exactly `expected_size` bytes from `host_path` and rejects host-file
-/// size changes.
-result<std::vector<std::byte>> read_host_file_exact(const std::filesystem::path& host_path,
-                                                    std::uint64_t expected_size,
-                                                    const host_file_context& context);
-
-/// Reads exactly `expected_size` bytes from a resolved host file and preserves
-/// original UTF-8 diagnostics.
-result<std::vector<std::byte>> read_host_file_exact(const host_file_path& host_path,
-                                                    std::uint64_t expected_size,
-                                                    const host_file_context& context);
-
-/// Sizes and reads an entire host file without byte-at-a-time vector growth.
-result<std::vector<std::byte>> read_host_file_exact(const std::filesystem::path& host_path,
-                                                    const host_file_context& context);
-
-/// Sizes and reads an entire resolved host file while keeping diagnostics tied
-/// to the original UTF-8 text.
-result<std::vector<std::byte>> read_host_file_exact(const host_file_path& host_path,
-                                                    const host_file_context& context);
-
-/// Reads at most `max_bytes` from `host_path`, returning a shorter prefix when
-/// the file is shorter.
-result<std::vector<std::byte>> read_host_file_prefix(const std::filesystem::path& host_path,
-                                                     std::size_t max_bytes,
-                                                     const host_file_context& context);
-
-/// Reads at most `max_bytes` from a resolved host file while preserving
-/// original UTF-8 diagnostics text.
-result<std::vector<std::byte>> read_host_file_prefix(const host_file_path& host_path,
-                                                     std::size_t max_bytes,
-                                                     const host_file_context& context);
-
-/// Iterates exactly `expected_size` host-file bytes through bounded chunks and
-/// rejects source changes.
-result<void> for_each_host_file_chunk(
-    const std::filesystem::path& host_path, std::uint64_t expected_size,
-    const host_file_context& context,
-    const std::function<result<void>(std::span<const std::byte>)>& callback,
-    std::size_t chunk_size = host_file_chunk_size);
-
-/// Iterates a resolved host file through bounded chunks without reinterpreting
-/// caller text at each reopen.
-result<void> for_each_host_file_chunk(
-    const host_file_path& host_path, std::uint64_t expected_size, const host_file_context& context,
-    const std::function<result<void>(std::span<const std::byte>)>& callback,
-    std::size_t chunk_size = host_file_chunk_size);
 
 }  // namespace libbsa::detail

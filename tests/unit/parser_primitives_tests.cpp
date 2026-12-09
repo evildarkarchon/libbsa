@@ -4,8 +4,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
 #include <limits>
 #include <span>
 #include <string>
@@ -39,19 +37,6 @@ std::size_t impossible_set_capacity() {
     }
     return max_size + 1U;
 }
-
-class temp_file_cleanup {
-   public:
-    explicit temp_file_cleanup(std::filesystem::path path) : path_(std::move(path)) {}
-
-    ~temp_file_cleanup() {
-        std::error_code ignored;
-        std::filesystem::remove(path_, ignored);
-    }
-
-   private:
-    std::filesystem::path path_;
-};
 
 }  // namespace
 
@@ -142,50 +127,6 @@ TEST_CASE("parser_primitives translate typed metadata reserve failures",
         set, impossible_set_capacity<std::uint64_t>(), "test metadata set");
     REQUIRE_FALSE(impossible_set.has_value());
     REQUIRE(impossible_set.error().code == libbsa::error_code::format_error);
-}
-
-TEST_CASE("parser_primitives read exact bounded file spans", "[unit][parser_primitives]") {
-    const auto temp_path =
-        std::filesystem::temp_directory_path() / "libbsa_parser_primitives_exact_read.bin";
-    temp_file_cleanup cleanup{temp_path};
-
-    {
-        std::ofstream output{temp_path, std::ios::binary | std::ios::trunc};
-        REQUIRE(output);
-        const char bytes[] = {'a', 'b', 'c', 'd', 'e'};
-        output.write(bytes, static_cast<std::streamsize>(sizeof(bytes)));
-        REQUIRE(output);
-    }
-
-    std::ifstream input{temp_path, std::ios::binary};
-    REQUIRE(input);
-
-    auto middle = libbsa::detail::read_file_bytes_at(input, 1U, 3U, "test parser span");
-    REQUIRE(middle);
-    REQUIRE(middle.value().size() == 3U);
-    CHECK(middle.value()[0] == std::byte{'b'});
-    CHECK(middle.value()[2] == std::byte{'d'});
-
-    auto truncated = libbsa::detail::read_file_bytes_at(input, 4U, 2U, "test parser span");
-    REQUIRE_FALSE(truncated);
-    REQUIRE(truncated.error().code == libbsa::error_code::format_error);
-}
-
-TEST_CASE("parser_primitives reject stream limits before seeking or allocating",
-          "[unit][parser_primitives][malformed]") {
-    std::ifstream input;
-
-    auto bad_offset = libbsa::detail::read_file_bytes_at(
-        input, static_cast<std::uint64_t>(std::numeric_limits<std::streamoff>::max()) + 1U, 0U,
-        "test parser span");
-    REQUIRE_FALSE(bad_offset);
-    REQUIRE(bad_offset.error().code == libbsa::error_code::format_error);
-
-    auto bad_size = libbsa::detail::read_file_bytes_at(
-        input, 0U, static_cast<std::size_t>(std::numeric_limits<std::streamsize>::max()) + 1U,
-        "test parser span");
-    REQUIRE_FALSE(bad_size);
-    REQUIRE(bad_size.error().code == libbsa::error_code::format_error);
 }
 
 TEST_CASE("parser_primitives materialize archive strings through result errors",

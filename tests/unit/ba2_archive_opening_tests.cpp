@@ -1,6 +1,7 @@
 #include "formats/ba2/ba2_archive_opening.hpp"
 #include "formats/ba2/ba2_constants.hpp"
 
+#include <detail/host_file.hpp>
 #include <detail/host_file_path.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -497,4 +498,50 @@ TEST_CASE("BA2 Archive Opening releases its native session after materialization
                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     REQUIRE(writer_while_reader_lives != INVALID_HANDLE_VALUE);
     CHECK(::CloseHandle(writer_while_reader_lives) != FALSE);
+}
+
+TEST_CASE("BA2 Archive Opening consumes an existing Host File Observation and releases it",
+          "[unit][ba2_archive_opening][windows_sharing]") {
+    using namespace libbsa::formats::ba2;
+    constexpr libbsa::detail::host_file_context test_context{
+        "test failed to open BA2 observation", "test failed to inspect BA2 observation",
+        "test failed while reading BA2 observation", "test BA2 observation changed",
+        "test BA2 observation"};
+
+    SECTION("valid observation opens archive and closes handle before returning") {
+        temporary_archive archive;
+        archive.write(make_empty_ba2_header(ba2_fallout4_version, ba2_gnrl_magic));
+        auto resolved = libbsa::detail::resolve_host_file_path(archive.path().string());
+        REQUIRE(resolved.has_value());
+        auto observation =
+            libbsa::detail::host_file_observation::open(resolved.value(), test_context);
+        REQUIRE(observation.has_value());
+
+        auto opened = open_ba2_archive(std::move(observation).value());
+
+        REQUIRE(opened.has_value());
+        CHECK(opened.value().subtype == ba2_subtype::gnrl);
+        CHECK(opened.value().metadata.variant == libbsa::archive_variant::fallout4);
+        const auto writer = ::CreateFileW(archive.path().c_str(), GENERIC_READ | GENERIC_WRITE, 0U,
+                                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        REQUIRE(writer != INVALID_HANDLE_VALUE);
+        CHECK(::CloseHandle(writer) != FALSE);
+    }
+
+    SECTION("moved-from observation fails with invalid_argument") {
+        temporary_archive archive;
+        archive.write(make_empty_ba2_header(ba2_fallout4_version, ba2_gnrl_magic));
+        auto resolved = libbsa::detail::resolve_host_file_path(archive.path().string());
+        REQUIRE(resolved.has_value());
+        auto observation =
+            libbsa::detail::host_file_observation::open(resolved.value(), test_context);
+        REQUIRE(observation.has_value());
+        auto moved_out = std::move(observation).value();
+        (void)moved_out;
+
+        auto opened = open_ba2_archive(std::move(observation).value());
+
+        REQUIRE_FALSE(opened.has_value());
+        CHECK(opened.error().code == libbsa::error_code::invalid_argument);
+    }
 }

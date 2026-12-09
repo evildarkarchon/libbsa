@@ -2,7 +2,6 @@
 
 #include <detail/byte_vector.hpp>
 #include <detail/host_file.hpp>
-#include <detail/host_file_path.hpp>
 #include <detail/writer_publish.hpp>
 
 #include <algorithm>
@@ -75,9 +74,9 @@ class stored_payload::owned_logical_reader final : public logical_reader {
 
 class stored_payload::snapshot_logical_reader final : public logical_reader {
    public:
-    snapshot_logical_reader(std::span<const std::byte> prefix, stable_host_file_session body,
+    snapshot_logical_reader(std::span<const std::byte> prefix, host_file_observation body,
                             std::uint64_t body_size) noexcept
-        : prefix_(prefix), body_(std::move(body)), body_remaining_(body_size) {}
+        : prefix_(prefix), body_(std::move(body)), body_size_(body_size) {}
 
     result<std::span<const std::byte>> next(std::size_t max_bytes) override {
         if (prefix_offset_ != prefix_.size()) {
@@ -86,32 +85,39 @@ class stored_payload::snapshot_logical_reader final : public logical_reader {
             prefix_offset_ += count;
             return chunk;
         }
-        if (body_remaining_ == 0U) {
+        const auto remaining = body_size_ - body_offset_;
+        if (remaining == 0U) {
             return std::span<const std::byte>{};
         }
 
         const auto requested = static_cast<std::size_t>(
-            std::min<std::uint64_t>(body_remaining_, static_cast<std::uint64_t>(max_bytes)));
-        auto read = body_.read_prefix(requested);
+            std::min<std::uint64_t>(remaining, static_cast<std::uint64_t>(max_bytes)));
+        if (body_chunk_.size() < requested) {
+            auto resized = make_byte_vector(requested, "Stored Payload snapshot read scratch");
+            if (!resized) {
+                return resized.error();
+            }
+            body_chunk_ = std::move(resized).value();
+        }
+        auto read =
+            body_.read_into(body_offset_, std::span<std::byte>{body_chunk_.data(), requested},
+                            "Stored Payload workspace snapshot");
         if (!read) {
             return read.error();
         }
-        if (read.value().size() != requested) {
-            return snapshot_io_error("Stored Payload workspace snapshot changed");
-        }
-        body_remaining_ -= static_cast<std::uint64_t>(requested);
-        body_chunk_ = std::move(read.value());
-        return std::span<const std::byte>{body_chunk_};
+        body_offset_ += static_cast<std::uint64_t>(requested);
+        return std::span<const std::byte>{body_chunk_.data(), requested};
     }
 
     [[nodiscard]] bool finished() const noexcept override {
-        return prefix_offset_ == prefix_.size() && body_remaining_ == 0U;
+        return prefix_offset_ == prefix_.size() && body_offset_ == body_size_;
     }
 
    private:
     std::span<const std::byte> prefix_;
-    stable_host_file_session body_;
-    std::uint64_t body_remaining_;
+    host_file_observation body_;
+    std::uint64_t body_size_;
+    std::uint64_t body_offset_{0U};
     std::size_t prefix_offset_{0U};
     std::vector<std::byte> body_chunk_;
 };
@@ -143,7 +149,7 @@ stored_payload& stored_payload::operator=(stored_payload&& other) noexcept {
 }
 
 result<stored_payload> stored_payload::from_workspace_snapshot(
-    std::vector<std::byte> prefix, stable_host_file_session source,
+    std::vector<std::byte> prefix, host_file_observation source,
     const finalization_workspace& workspace, std::size_t stable_preparation_identity,
     std::size_t copy_chunk_size) {
     if (copy_chunk_size > std::vector<std::byte>{}.max_size()) {
@@ -153,11 +159,6 @@ result<stored_payload> stored_payload::from_workspace_snapshot(
         return error{error_code::format_error, "Stored Payload size overflows uint64_t"};
     }
     const auto stored_size = source.size() + static_cast<std::uint64_t>(prefix.size());
-
-    auto rewound = source.rewind();
-    if (!rewound) {
-        return rewound.error();
-    }
 
     try {
         auto snapshot_path = workspace.snapshot_path(stable_preparation_identity);
@@ -170,8 +171,8 @@ result<stored_payload> stored_payload::from_workspace_snapshot(
         // Prefix bytes participate in identity even though only the body is
         // copied to disk; TES4 embedded names are part of stored payload bytes.
         fingerprint_bytes(fingerprint, prefix);
-        auto copied = source.copy_exact(
-            source.size(),
+        auto copied = source.stream(
+            whole_file{},
             [&](std::span<const std::byte> chunk) -> result<void> {
                 output.write(reinterpret_cast<const char*>(chunk.data()),
                              static_cast<std::streamsize>(chunk.size()));
@@ -179,8 +180,9 @@ result<stored_payload> stored_payload::from_workspace_snapshot(
                     return snapshot_io_error(
                         "Stored Payload failed while writing workspace snapshot");
                 }
-                // The mandatory stable-session copy is the only body pass needed
-                // to seed snapshot identity before later dedupe candidate lookup.
+                // The mandatory stable-observation copy is the only body pass
+                // needed to seed snapshot identity before later dedupe
+                // candidate lookup.
                 fingerprint_bytes(fingerprint, chunk);
                 return {};
             },
@@ -352,8 +354,7 @@ result<std::unique_ptr<stored_payload::logical_reader>> stored_payload::open_log
         }
 
         const auto& snapshot = std::get<workspace_snapshot_adapter>(storage_);
-        auto opened = stable_host_file_session::open(host_file_path{snapshot.body_path},
-                                                     snapshot_read_context);
+        auto opened = host_file_observation::open_native(snapshot.body_path, snapshot_read_context);
         if (!opened) {
             return opened.error();
         }

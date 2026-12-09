@@ -8,12 +8,8 @@
 
 #include "texture/dds_layout.hpp"
 
-#include <cstddef>
-
 namespace libbsa::formats::ba2 {
 namespace {
-
-constexpr std::size_t extraction_chunk_size = 64U * 1024U;
 
 detail::host_file_context ba2_dx10_extraction_host_context() noexcept {
     return detail::host_file_context{
@@ -23,18 +19,19 @@ detail::host_file_context ba2_dx10_extraction_host_context() noexcept {
         "BA2 archive host path changed while reading DX10 chunk payload", "BA2 DX10 payload bytes"};
 }
 
-result<void> stream_raw_chunk(std::ifstream& input, const texture_chunk_metadata& chunk,
-                              payload_sink& sink) {
+result<void> stream_raw_chunk(const detail::host_file_observation& observation,
+                              const texture_chunk_metadata& chunk, payload_sink& sink) {
     if (chunk.raw_size != chunk.stored_size) {
         return error{error_code::format_error,
                      "BA2 DX10 raw chunk size does not match stored size"};
     }
-    return detail::stream_payload_range(input, chunk.payload_offset, chunk.stored_size, sink,
-                                        extraction_chunk_size, "BA2 DX10 chunk payload");
+    return observation.stream(
+        detail::observed_range{chunk.payload_offset, chunk.stored_size, "BA2 DX10 chunk payload"},
+        detail::payload_sink_consumer{sink, "BA2 DX10 chunk payload"});
 }
 
-result<void> extract_compressed_chunk(std::ifstream& input, const texture_chunk_metadata& chunk,
-                                      payload_sink& sink) {
+result<void> extract_compressed_chunk(const detail::host_file_observation& observation,
+                                      const texture_chunk_metadata& chunk, payload_sink& sink) {
     auto method = ba2_compressed_payload_method(ba2_subtype::dx10, chunk.compression);
     if (!method) {
         return method.error();
@@ -42,8 +39,10 @@ result<void> extract_compressed_chunk(std::ifstream& input, const texture_chunk_
     // D-32: every compressed texture chunk must decode to exactly the
     // parser-declared raw size.
     return detail::decompress_payload_exact_to_sink(
-        method.value(), input, chunk.payload_offset, chunk.stored_size, chunk.raw_size, sink,
-        extraction_chunk_size, "BA2 DX10 compressed chunk");
+        method.value(), observation,
+        detail::observed_range{chunk.payload_offset, chunk.stored_size,
+                               "BA2 DX10 compressed chunk"},
+        chunk.raw_size, sink);
 }
 
 }  // namespace
@@ -73,9 +72,10 @@ result<void> extract_ba2_dx10_payload(const detail::host_file_path& host_path,
         return wrote_header.error();
     }
 
-    auto input = detail::open_host_file(host_path, ba2_dx10_extraction_host_context());
-    if (!input) {
-        return input.error();
+    auto observation =
+        detail::host_file_observation::open(host_path, ba2_dx10_extraction_host_context());
+    if (!observation) {
+        return observation.error();
     }
 
     // D-12: DirectXTex validation is intentionally not called here; tests
@@ -86,13 +86,13 @@ result<void> extract_ba2_dx10_payload(const detail::host_file_path& host_path,
     // path or extension.
     for (const auto& chunk : entry.texture->chunks) {
         if (chunk.compression == entry_compression::none) {
-            auto streamed = stream_raw_chunk(input.value(), chunk, sink);
+            auto streamed = stream_raw_chunk(observation.value(), chunk, sink);
             if (!streamed) {
                 return streamed.error();
             }
             continue;
         }
-        auto extracted = extract_compressed_chunk(input.value(), chunk, sink);
+        auto extracted = extract_compressed_chunk(observation.value(), chunk, sink);
         if (!extracted) {
             return extracted.error();
         }

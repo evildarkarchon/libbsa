@@ -6,12 +6,12 @@
 #include <detail/parser_primitives.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <limits>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace libbsa::formats::bsa {
 
@@ -22,7 +22,6 @@ constexpr std::uint32_t fixed_header_size = 12U;
 constexpr std::uint32_t file_record_size = 8U;
 constexpr std::uint32_t name_offset_size = 4U;
 constexpr std::uint32_t hash_record_size = 8U;
-constexpr std::size_t payload_stream_chunk_size = 64U * 1024U;
 
 // Name-table accumulation is 64-bit. It uses the shared overflow-checked add
 // rather than a private copy, which is the same primitive the Payload Placement
@@ -60,7 +59,7 @@ result<void> write_string_terminated(detail::binary_writer& writer, std::string_
 result<void> write_span_to_stream(std::ofstream& output, std::span<const std::byte> bytes,
                                   std::string_view description) {
     while (!bytes.empty()) {
-        const auto chunk_size = std::min<std::size_t>(bytes.size(), payload_stream_chunk_size);
+        const auto chunk_size = std::min<std::size_t>(bytes.size(), detail::host_file_chunk_size);
         output.write(reinterpret_cast<const char*>(bytes.data()),
                      static_cast<std::streamsize>(chunk_size));
         if (!output) {
@@ -80,40 +79,19 @@ result<void> stream_disk_payload_to_output(const detail::host_file_path& host_pa
         .read_error = "TES3 BSA writer failed while reading disk source",
         .changed_error = "TES3 BSA disk source changed during finalization",
         .allocation_description = "TES3 BSA disk source"};
-    auto input = detail::open_host_file(host_path, host_context);
-    if (!input) {
-        return input.error();
+    auto observation = detail::host_file_observation::open(host_path, host_context);
+    if (!observation) {
+        return observation.error();
     }
 
-    std::vector<std::byte> scratch(payload_stream_chunk_size);
-    std::uint64_t remaining = expected_size;
-    while (remaining > 0U) {
-        const auto requested = static_cast<std::size_t>(
-            std::min<std::uint64_t>(remaining, static_cast<std::uint64_t>(scratch.size())));
-        input.value().read(reinterpret_cast<char*>(scratch.data()),
-                           static_cast<std::streamsize>(requested));
-        if (input.value().gcount() != static_cast<std::streamsize>(requested)) {
-            return error{error_code::io_error,
-                         "TES3 BSA writer failed while streaming disk source"};
-        }
-        auto written = write_span_to_stream(
-            output, std::span<const std::byte>{scratch.data(), requested}, "TES3 BSA writer");
-        if (!written) {
-            return written.error();
-        }
-        remaining -= requested;
-    }
-
-    // The metadata was sized before reserving a publish path. Fail if a caller
-    // mutates the source during finalization.
-    char extra = '\0';
-    if (input.value().get(extra)) {
-        return error{error_code::io_error, "TES3 BSA disk source changed during finalization"};
-    }
-    if (input.value().bad()) {
-        return error{error_code::io_error, "TES3 BSA writer failed while reading disk source"};
-    }
-    return {};
+    // The metadata was sized before reserving a publish path. Passing the
+    // expected size via whole_file fails if a caller mutates the source between
+    // preparation and finalization.
+    return observation.value().stream(detail::whole_file{static_cast<std::uint64_t>(expected_size)},
+                                      [&output](std::span<const std::byte> chunk) -> result<void> {
+                                          return write_span_to_stream(output, chunk,
+                                                                      "TES3 BSA writer");
+                                      });
 }
 
 }  // namespace

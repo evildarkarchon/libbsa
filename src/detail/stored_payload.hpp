@@ -14,7 +14,7 @@
 namespace libbsa::detail {
 
 class finalization_workspace;
-class stable_host_file_session;
+class host_file_observation;
 
 /// Owns one exact post-prefix, post-compression archive payload byte sequence.
 ///
@@ -25,14 +25,15 @@ class stored_payload final {
     /// Takes ownership of contiguous bytes already in final stored form.
     static stored_payload from_owned_bytes(std::vector<std::byte> bytes) noexcept;
 
-    /// Copies one stable source into a deterministic workspace snapshot.
+    /// Copies one stable source observation into a deterministic workspace snapshot.
     ///
     /// The logical sequence is the owned `prefix` followed immediately by the
-    /// snapshot body. The source is rewound before one bounded copy that also
-    /// accumulates the complete cached fingerprint. The returned payload keeps
-    /// no workspace lease; the caller must use it within the workspace lifetime.
+    /// snapshot body. The stateless observation is streamed from offset 0 in
+    /// one bounded pass that also accumulates the complete cached fingerprint.
+    /// The returned payload keeps no workspace lease; the caller must use it
+    /// within the workspace lifetime.
     static result<stored_payload> from_workspace_snapshot(std::vector<std::byte> prefix,
-                                                          stable_host_file_session source,
+                                                          host_file_observation source,
                                                           const finalization_workspace& workspace,
                                                           std::size_t stable_preparation_identity,
                                                           std::size_t copy_chunk_size = 64U *

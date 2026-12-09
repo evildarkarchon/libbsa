@@ -4,7 +4,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <fstream>
 #include <new>
 #include <span>
 #include <stdexcept>
@@ -94,15 +93,6 @@ bool span_fits_u64(std::uint64_t start, std::uint64_t length, std::uint64_t tota
 /// overflowing end offsets.
 bool spans_overlap_u64(std::uint64_t first_start, std::uint64_t first_length,
                        std::uint64_t second_start, std::uint64_t second_length) noexcept;
-
-/// Reads exactly `count` bytes at `offset`, rejecting unrepresentable stream
-/// positions and truncation.
-///
-/// The helper translates byte-buffer allocation failures into `format_error`,
-/// reports seek/read failures as `io_error`, and returns a `format_error` when
-/// the host file is shorter than the archive metadata declared.
-result<std::vector<std::byte>> read_file_bytes_at(std::ifstream& input, std::uint64_t offset,
-                                                  std::size_t count, std::string_view description);
 
 /// Materializes archive-controlled bytes into a string without leaking
 /// allocation exceptions.

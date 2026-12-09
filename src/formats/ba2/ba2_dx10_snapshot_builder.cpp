@@ -58,7 +58,12 @@ result<std::vector<std::byte>> read_dds_file(std::string_view dds_host_path) {
     if (!source_path) {
         return source_path.error();
     }
-    return detail::read_host_file_exact(source_path.value(), ba2_dx10_dds_source_context);
+    auto observation =
+        detail::host_file_observation::open(source_path.value(), ba2_dx10_dds_source_context);
+    if (!observation) {
+        return observation.error();
+    }
+    return observation.value().read();
 }
 
 /// Generates a 128-bit lowercase hex suffix using the Windows system-preferred
