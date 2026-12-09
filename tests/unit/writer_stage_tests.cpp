@@ -27,8 +27,10 @@
 #include <fstream>
 #include <limits>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -183,9 +185,9 @@ libbsa::formats::ba2::ba2_dx10_writer_entry ba2_dx10_stage_entry(
             for (std::uint32_t mip = 0; mip < layout.mip_count; ++mip) {
                 auto mip_size = libbsa::texture::mip_size_for_format(layout, mip);
                 REQUIRE(mip_size.has_value());
-                auto bytes =
-                    repeated_bytes(static_cast<std::size_t>(mip_size.value()),
-                                   static_cast<std::uint8_t>(array_index + face_index + mip + 1U));
+                auto bytes = repeated_bytes(
+                    static_cast<std::size_t>(mip_size.value()),
+                    static_cast<std::uint8_t>(array_index * 31U + face_index * 7U + mip + 1U));
                 const auto snapshot = stage_output_path(
                     snapshot_prefix + "-" + std::to_string(array_index) + "-" +
                     std::to_string(face_index) + "-" + std::to_string(mip) + ".bin");
@@ -196,6 +198,45 @@ libbsa::formats::ba2::ba2_dx10_writer_entry ba2_dx10_stage_entry(
         }
     }
     return entry;
+}
+
+std::vector<std::byte> expected_dx10_chunk_bytes(
+    const libbsa::texture::dds_texture_layout& layout,
+    const libbsa::texture::planned_texture_chunk& planned) {
+    std::vector<std::byte> expected;
+    expected.reserve(static_cast<std::size_t>(planned.raw_size));
+    for (std::uint32_t mip = planned.start_mip; mip <= planned.end_mip; ++mip) {
+        auto mip_size = libbsa::texture::mip_size_for_format(layout, mip);
+        REQUIRE(mip_size.has_value());
+        auto bytes = repeated_bytes(static_cast<std::size_t>(mip_size.value()),
+                                    static_cast<std::uint8_t>(planned.array_index * 31U +
+                                                              planned.face_index * 7U + mip + 1U));
+        expected.insert(expected.end(), bytes.begin(), bytes.end());
+    }
+    return expected;
+}
+
+/// Checks that a prepared chunk retains the planned geometry and emits the
+/// exact compressed byte count before decoding snapshot bytes in mip order.
+void require_decoded_dx10_chunk_matches(const libbsa::formats::ba2::ba2_dx10_prepared_chunk& chunk,
+                                        const libbsa::texture::dds_texture_layout& layout,
+                                        const libbsa::texture::planned_texture_chunk& planned) {
+    REQUIRE(chunk.raw_size == planned.raw_size);
+    REQUIRE(chunk.packed_size > 0U);
+    REQUIRE(chunk.payload.size() == chunk.packed_size);
+    CHECK(chunk.start_mip == planned.start_mip);
+    CHECK(chunk.end_mip == planned.end_mip);
+    std::ostringstream stored_bytes{std::ios::binary};
+    auto emitted = chunk.payload.emit(stored_bytes);
+    REQUIRE(emitted.has_value());
+    const auto stored_text = stored_bytes.str();
+    const auto stored_payload =
+        std::as_bytes(std::span<const char>{stored_text.data(), stored_text.size()});
+    REQUIRE(stored_payload.size() == chunk.packed_size);
+    auto decoded = libbsa::detail::decompress_payload_exact(
+        chunk.compression, stored_payload, static_cast<std::size_t>(planned.raw_size));
+    REQUIRE(decoded.has_value());
+    CHECK(decoded.value() == expected_dx10_chunk_bytes(layout, planned));
 }
 
 std::vector<libbsa::formats::ba2::ba2_dx10_prepared_entry> ba2_dx10_prepared_stage_entries(
@@ -915,6 +956,13 @@ TEST_CASE("tes4 writer serialization uses snapshots after original sources chang
     }
 }
 
+static_assert(std::is_move_constructible_v<libbsa::formats::ba2::ba2_dx10_prepared_chunk>);
+static_assert(std::is_nothrow_move_constructible_v<libbsa::formats::ba2::ba2_dx10_prepared_chunk>);
+static_assert(!std::is_copy_constructible_v<libbsa::formats::ba2::ba2_dx10_prepared_chunk>);
+static_assert(
+    std::is_same_v<decltype(std::declval<libbsa::formats::ba2::ba2_dx10_prepared_chunk>().payload),
+                   libbsa::detail::stored_payload>);
+
 TEST_CASE(
     "ba2 dx10 writer preparation stage rejects truncated snapshots "
     "before publishing output",
@@ -945,7 +993,7 @@ TEST_CASE("ba2 dx10 writer preparation stage prepares multi-mip and cubemap entr
     auto multi_entry = ba2_dx10_stage_entry("Textures/Stage/Multi.dds", multi_mip, "dx10-multi");
     const auto profile = require_dx10_profile();
     auto multi_prepared = libbsa::formats::ba2::ba2_dx10_prepare_entries(
-        profile, libbsa::ba2_dx10_writer_options{}, std::span{&multi_entry, 1U}, 1U);
+        profile, 0U, std::span{&multi_entry, 1U}, 1U);
 
     REQUIRE(multi_prepared.has_value());
     REQUIRE(multi_prepared.value().size() == 1U);
@@ -955,12 +1003,148 @@ TEST_CASE("ba2 dx10 writer preparation stage prepares multi-mip and cubemap entr
     const libbsa::texture::dds_texture_layout cubemap{4U, 4U, 1U, 28U, 1U, true};
     auto cubemap_entry = ba2_dx10_stage_entry("Textures/Stage/Cube.dds", cubemap, "dx10-cube");
     auto cubemap_prepared = libbsa::formats::ba2::ba2_dx10_prepare_entries(
-        profile, libbsa::ba2_dx10_writer_options{}, std::span{&cubemap_entry, 1U}, 1U);
+        profile, 0U, std::span{&cubemap_entry, 1U}, 1U);
 
     REQUIRE(cubemap_prepared.has_value());
     REQUIRE(cubemap_prepared.value().size() == 1U);
     CHECK(cubemap_prepared.value()[0].cube_maps_raw == 2049U);
     CHECK(cubemap_prepared.value()[0].chunks.size() == 6U);
+}
+
+TEST_CASE("ba2 dx10 writer preparation stage assembles snapshot-backed chunks in mip order",
+          "[unit][writer-stage][ba2_dx10_writer]") {
+    const auto profile = require_dx10_profile();
+
+    SECTION("single-mip ordering") {
+        const libbsa::texture::dds_texture_layout layout{4U, 4U, 1U, 28U, 1U, false};
+        auto source =
+            ba2_dx10_stage_entry("textures/stage/single.dds", layout, "dx10-stage-single");
+        auto planned = libbsa::texture::plan_dx10_chunks(layout, 0U);
+        REQUIRE(planned.has_value());
+        REQUIRE(planned.value().size() == 1U);
+
+        auto prepared =
+            libbsa::formats::ba2::ba2_dx10_prepare_entries(profile, 0U, std::span{&source, 1U}, 1U);
+
+        REQUIRE(prepared.has_value());
+        REQUIRE(prepared.value().size() == 1U);
+        REQUIRE(prepared.value()[0].chunks.size() == 1U);
+        const auto& chunk = prepared.value()[0].chunks[0];
+        CHECK(chunk.raw_size == 64U);
+        CHECK(chunk.start_mip == 0U);
+        CHECK(chunk.end_mip == 0U);
+        require_decoded_dx10_chunk_matches(chunk, layout, planned.value()[0]);
+    }
+
+    SECTION("multi-mip ordering") {
+        const libbsa::texture::dds_texture_layout layout{4U, 4U, 3U, 28U, 1U, false};
+        auto source = ba2_dx10_stage_entry("textures/stage/multi.dds", layout, "dx10-stage-multi");
+        auto planned = libbsa::texture::plan_dx10_chunks(layout, 0U);
+        REQUIRE(planned.has_value());
+        REQUIRE(planned.value().size() == 1U);
+
+        auto prepared =
+            libbsa::formats::ba2::ba2_dx10_prepare_entries(profile, 0U, std::span{&source, 1U}, 1U);
+
+        REQUIRE(prepared.has_value());
+        REQUIRE(prepared.value().size() == 1U);
+        REQUIRE(prepared.value()[0].chunks.size() == 1U);
+        const auto& chunk = prepared.value()[0].chunks[0];
+        CHECK(chunk.raw_size == 84U);
+        CHECK(chunk.start_mip == 0U);
+        CHECK(chunk.end_mip == 2U);
+        CHECK(chunk.compression == libbsa::detail::compression_method::zlib);
+        require_decoded_dx10_chunk_matches(chunk, layout, planned.value()[0]);
+    }
+
+    SECTION("multi-mip split by max decoded chunk bytes") {
+        const libbsa::texture::dds_texture_layout layout{4U, 4U, 3U, 28U, 1U, false};
+        auto source =
+            ba2_dx10_stage_entry("textures/stage/multi-split.dds", layout, "dx10-stage-split");
+        auto planned = libbsa::texture::plan_dx10_chunks(layout, 64U);
+        REQUIRE(planned.has_value());
+        REQUIRE(planned.value().size() == 2U);
+
+        auto prepared = libbsa::formats::ba2::ba2_dx10_prepare_entries(profile, 64U,
+                                                                       std::span{&source, 1U}, 1U);
+
+        REQUIRE(prepared.has_value());
+        REQUIRE(prepared.value().size() == 1U);
+        REQUIRE(prepared.value()[0].chunks.size() == 2U);
+        for (std::size_t index = 0; index < planned.value().size(); ++index) {
+            require_decoded_dx10_chunk_matches(prepared.value()[0].chunks[index], layout,
+                                               planned.value()[index]);
+        }
+    }
+
+    SECTION("array and cubemap-array ordering") {
+        const libbsa::texture::dds_texture_layout layout{4U, 4U, 1U, 28U, 2U, true};
+        auto source =
+            ba2_dx10_stage_entry("textures/stage/cube-array.dds", layout, "dx10-stage-cube-array");
+        auto planned = libbsa::texture::plan_dx10_chunks(layout, 0U);
+        REQUIRE(planned.has_value());
+        REQUIRE(planned.value().size() == 12U);
+
+        auto prepared =
+            libbsa::formats::ba2::ba2_dx10_prepare_entries(profile, 0U, std::span{&source, 1U}, 1U);
+
+        REQUIRE(prepared.has_value());
+        REQUIRE(prepared.value().size() == 1U);
+        REQUIRE(prepared.value()[0].chunks.size() == planned.value().size());
+        for (std::size_t index = 0; index < planned.value().size(); ++index) {
+            require_decoded_dx10_chunk_matches(prepared.value()[0].chunks[index], layout,
+                                               planned.value()[index]);
+        }
+    }
+}
+
+TEST_CASE("ba2 dx10 writer preparation stage routes Fallout 4 and Starfield v3 compression",
+          "[unit][writer-stage][ba2_dx10_writer]") {
+    const libbsa::texture::dds_texture_layout layout{4U, 4U, 1U, 28U, 1U, false};
+    auto source =
+        ba2_dx10_stage_entry("textures/stage/compression.dds", layout, "dx10-stage-compression");
+    auto planned = libbsa::texture::plan_dx10_chunks(layout, 0U);
+    REQUIRE(planned.has_value());
+    REQUIRE(planned.value().size() == 1U);
+
+    const auto fallout4_profile = require_dx10_profile();
+    auto fallout4 = libbsa::formats::ba2::ba2_dx10_prepare_entries(fallout4_profile, 0U,
+                                                                   std::span{&source, 1U}, 1U);
+    REQUIRE(fallout4.has_value());
+    REQUIRE(fallout4.value().size() == 1U);
+    REQUIRE(fallout4.value()[0].chunks.size() == 1U);
+    CHECK(fallout4.value()[0].chunks[0].compression == libbsa::detail::compression_method::zlib);
+    require_decoded_dx10_chunk_matches(fallout4.value()[0].chunks[0], layout, planned.value()[0]);
+
+    libbsa::ba2_dx10_writer_options starfield_deflate_options;
+    starfield_deflate_options.starfield_compression_method =
+        libbsa::formats::ba2::ba2_starfield_compression_deflate;
+    const auto starfield_deflate_profile =
+        require_dx10_profile(libbsa::ba2_dx10_target::starfield_v3, starfield_deflate_options);
+    auto starfield_deflate = libbsa::formats::ba2::ba2_dx10_prepare_entries(
+        starfield_deflate_profile, 0U, std::span{&source, 1U}, 1U);
+    REQUIRE(starfield_deflate.has_value());
+    REQUIRE(starfield_deflate.value().size() == 1U);
+    REQUIRE(starfield_deflate.value()[0].chunks.size() == 1U);
+    CHECK(starfield_deflate.value()[0].chunks[0].compression ==
+          libbsa::detail::compression_method::zlib);
+    require_decoded_dx10_chunk_matches(starfield_deflate.value()[0].chunks[0], layout,
+                                       planned.value()[0]);
+
+    libbsa::ba2_dx10_writer_options starfield_lz4_options;
+    starfield_lz4_options.starfield_compression_method =
+        libbsa::formats::ba2::ba2_starfield_compression_lz4_block;
+    const auto starfield_lz4_profile =
+        require_dx10_profile(libbsa::ba2_dx10_target::starfield_v3, starfield_lz4_options);
+    auto starfield_lz4 = libbsa::formats::ba2::ba2_dx10_prepare_entries(starfield_lz4_profile, 0U,
+                                                                        std::span{&source, 1U}, 1U);
+    REQUIRE(starfield_lz4.has_value());
+    REQUIRE(starfield_lz4.value().size() == 1U);
+    REQUIRE(starfield_lz4.value()[0].chunks.size() == 1U);
+    CHECK(starfield_lz4.value()[0].chunks[0].compression ==
+          libbsa::detail::compression_method::lz4_block);
+    require_decoded_dx10_chunk_matches(starfield_lz4.value()[0].chunks[0], layout,
+                                       planned.value()[0]);
 }
 
 TEST_CASE("ba2 dx10 writer layout wires the payload placer to this family",
