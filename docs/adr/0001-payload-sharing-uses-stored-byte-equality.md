@@ -35,11 +35,10 @@ Three facts determined the decision:
    alone changes no output. Matching the reference's sharing scope would require moving the
    *confirmation* to uncompressed source bytes.
 2. Confirming on source bytes conflicts with a stated constraint. `AGENTS.md` requires streaming I/O
-   and bounded scratch buffers rather than whole-archive memory loading, and the BA2 DX10 chunk
-   assembler deliberately releases raw bytes once compression completes
-   (`ba2_dx10_chunk_assembler.cpp`, "The compressed Stored Payload is the only final-byte owner after
-   this point"). Source-byte confirmation would require retaining, re-reading, or decompressing
-   payloads at placement time.
+   and bounded scratch buffers rather than whole-archive memory loading, and BA2 DX10 Preparation
+   deliberately releases raw bytes once compression completes (`ba2_dx10_prepare.cpp`, "The
+   compressed Stored Payload is the only final-byte owner after this point"). Source-byte
+   confirmation would require retaining, re-reading, or decompressing payloads at placement time.
 3. The two rules agree almost everywhere. Compression is deterministic for fixed parameters, so
    identical source bytes under identical parameters always produce identical stored bytes. The rules
    therefore select the same set except when two entries share source bytes but carry different
@@ -70,7 +69,7 @@ libbsa does not adopt the reference's uncompressed-source MD5 rule.
   documented reason to diverge.
 - A hash collision can never produce a wrong share, because no hash is trusted as an equality proof.
 - Placement needs no access to uncompressed source bytes, so the bounded-memory constraint holds and
-  the DX10 assembler can keep releasing raw bytes at the earliest opportunity.
+  BA2 DX10 Preparation can keep releasing raw bytes at the earliest opportunity.
 - Sharing remains opt-in, matching the reference's default. libbsa's `deduplicate_payloads` defaults
   to `false`, as `ShareData` does.
 
