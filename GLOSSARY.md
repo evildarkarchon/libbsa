@@ -80,6 +80,10 @@ _Avoid_: BA2 envelope serialization, BA2 writer serialization, BA2 save pipeline
 The subtype-specific lookup facts that bind a BA2 archive path to its stored record fields, including hash input, extension FourCC, and canonical path matching.
 _Avoid_: BA2 record key pieces, path helper fields, hash tuple
 
+**BA2 DX10 Preparation**:
+The write-path stage upstream of **BA2 DX10 Placement Plan**: add-time DDS analysis, **BA2 Profile** format validation, and subresource snapshotting (each source read through one **Host File Observation**), followed at write time by entry validation, mip-chunk planning, and chunk compression into **Stored Payload**s ordered by canonical path. Placement, sharing, and **BA2 Archive Serialization** are not part of it.
+_Avoid_: DX10 snapshot builder, DX10 chunk assembler, DX10 preparer seam
+
 **BA2 DX10 Placement Plan**:
 The resolved physical layout of a BA2 DX10 archive: its ordered record and chunk geometry, references from chunks to Stored Payloads, unique Stored Payloads in physical emission order, and filename-table location. It is authoritative for placement and sharing, not for DDS interpretation, compression, or Stored Payload creation.
 _Avoid_: DX10 layout result, assigned chunks, payload ownership flags
