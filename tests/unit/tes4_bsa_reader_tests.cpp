@@ -379,8 +379,7 @@ TEST_CASE(
 
     std::array records{synthetic_tes4_record{"probe.nif", 0U, payload_size}};
     records[0].offset = synthetic_tes4_payload_base(records, trailing_file_name_bytes);
-    const auto bytes = make_synthetic_tes4_archive(records, payload_size,
-                                                   trailing_file_name_bytes);
+    const auto bytes = make_synthetic_tes4_archive(records, payload_size, trailing_file_name_bytes);
 
     const auto archive =
         std::filesystem::temp_directory_path() / "libbsa_trailing_file_name_bytes.bsa";
@@ -727,6 +726,44 @@ TEST_CASE("tes4_bsa_malformed_open rejects payload spans inside metadata",
 
     REQUIRE_FALSE(opened.has_value());
     REQUIRE(opened.error().code == libbsa::error_code::format_error);
+}
+
+TEST_CASE("tes4_bsa_malformed_open enforces exact walked metadata end for payload spans",
+          "[unit][malformed][tes4_bsa_malformed_open]") {
+    const auto archive_path =
+        std::filesystem::temp_directory_path() / "libbsa_tes4_metadata_end_boundary.bsa";
+    constexpr std::size_t payload_size = 8U;
+
+    std::array records{synthetic_tes4_record{"boundary.bin", 0U, 8U}};
+    const auto payload_base = synthetic_tes4_payload_base(records);
+
+    SECTION("a non-empty payload starting at payload_base - 1 is rejected") {
+        records[0].offset = payload_base - 1U;
+        const auto reported =
+            open_error_for(archive_path, make_synthetic_tes4_archive(records, payload_size));
+
+        CHECK(reported.code == libbsa::error_code::format_error);
+        CHECK(reported.message == "TES4 BSA entry payload span overlaps metadata");
+    }
+
+    SECTION("an identical payload starting at payload_base is accepted") {
+        records[0].offset = payload_base;
+        write_binary_file(archive_path, make_synthetic_tes4_archive(records, payload_size));
+
+        auto opened = libbsa::archive_reader::open(archive_path.string());
+        REQUIRE(opened.has_value());
+
+        const auto canonical = "meshes/precedence/boundary.bin";
+        auto found = opened.value().find(canonical);
+        REQUIRE(found.has_value());
+        REQUIRE(found.value().has_value());
+        CHECK(found.value()->payload_offset == payload_base);
+        CHECK(found.value()->stored_size == payload_size);
+
+        auto extracted = opened.value().extract_bytes(canonical);
+        REQUIRE(extracted.has_value());
+        CHECK(extracted.value() == std::vector<std::byte>(payload_size, std::byte{0x5A}));
+    }
 }
 
 TEST_CASE("tes4_bsa_malformed_open rejects partially overlapping payload spans",
