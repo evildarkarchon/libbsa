@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "support/dds_test_helpers.hpp"
+
 #include <libbsa/libbsa.hpp>
 
 #include "texture/directxtex_analyzer.hpp"
@@ -157,6 +159,10 @@ dx10_case make_dx10_case(const nlohmann::json& manifest, std::string_view id) {
     auto source_bytes = read_binary_file(source_path);
     auto source = libbsa::texture::analyze_dds_source(source_bytes);
     REQUIRE(source.has_value());
+    REQUIRE_FALSE(source.value().subresources.empty());
+    for (const auto& subresource : source.value().subresources) {
+        CHECK_FALSE(subresource.bytes.empty());
+    }
     return {source_case.at("archive_path").get<std::string>(), std::move(source_path),
             std::move(source.value())};
 }
@@ -227,8 +233,10 @@ void require_dx10_outputs_match(const std::filesystem::path& serial_output,
         REQUIRE(parallel_dds.has_value());
         CHECK(serial_dds.value().metadata.dxgi_format == entry.source.metadata.dxgi_format);
         CHECK(parallel_dds.value().metadata.dxgi_format == entry.source.metadata.dxgi_format);
-        CHECK(serial_dds.value().image_payload_bytes == entry.source.image_payload_bytes);
-        CHECK(parallel_dds.value().image_payload_bytes == entry.source.image_payload_bytes);
+        libbsa::tests::require_subresources_match(serial_dds.value().subresources,
+                                                  entry.source.subresources);
+        libbsa::tests::require_subresources_match(parallel_dds.value().subresources,
+                                                  entry.source.subresources);
     }
 }
 

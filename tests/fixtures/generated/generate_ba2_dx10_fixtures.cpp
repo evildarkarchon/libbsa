@@ -819,13 +819,6 @@ std::string manifest_for(const archive_spec& archive) {
             << ", \"dxgi_format\": " << static_cast<unsigned int>(texture.dxgi_format)
             << ", \"array_size\": " << texture.array_size
             << ", \"is_cubemap\": " << (texture.is_cubemap ? "true" : "false") << "},\n";
-        out << "      \"expected_directxtex_metadata\": {\"width\": " << texture.width
-            << ", \"height\": " << texture.height
-            << ", \"mipLevels\": " << static_cast<unsigned int>(texture.num_mips)
-            << ", \"format\": " << static_cast<unsigned int>(texture.dxgi_format)
-            << ", \"arraySize\": "
-            << (texture.is_cubemap ? texture.array_size * 6U : texture.array_size)
-            << ", \"isCubemap\": " << (texture.is_cubemap ? "true" : "false") << "},\n";
         out << "      \"expected_dds_payload\": {\"bytes_hex\": \"" << to_hex(decoded)
             << "\", \"sha256_placeholder\": \"" << to_hex(decoded) << "\"},\n";
         out << "      \"chunks\": [\n";

@@ -46,8 +46,8 @@ struct ba2_header_layout {
 /// an existing layout.
 result<ba2_header_layout> ba2_header_layout_for_version(std::uint32_t version);
 
-/// Immutable interpretation of BA2 version, subtype, header, and compression
-/// semantics.
+/// Immutable interpretation of BA2 version, subtype, header, compression, and
+/// DX10 writer texture format semantics.
 class ba2_profile {
    public:
     /// Returns the game-family variant represented by this BA2 profile.
@@ -96,6 +96,22 @@ class ba2_profile {
 
     /// Returns true when this profile is for BA2 DX10 archives.
     [[nodiscard]] bool is_dx10() const noexcept;
+
+    /// Validates a numeric DXGI texture format against this profile's BA2 DX10
+    /// writer policy.
+    ///
+    /// Enforces a four-step contract:
+    /// 1. Non-DX10 profiles return `invalid_argument`.
+    /// 2. Formats outside `dds_layout`'s supported DXGI set return
+    ///    `format_error` (`"DDS source format is unsupported by the BA2 DX10 writer"`).
+    /// 3. Fallout 4 profiles accept only the explicit 8-format Fallout 4 allowlist
+    ///    and return `format_error` for all other supported formats.
+    /// 4. Starfield profiles (v2 and v3) accept every `dds_layout`-supported format.
+    ///
+    /// Target-specific Fallout 4 versus Starfield gating is writer-only: BA2
+    /// Archive Opening stays permissive and accepts any DX10 archive whose
+    /// format `dds_layout` can reconstruct.
+    [[nodiscard]] result<void> validate_dx10_texture_format(std::uint32_t dxgi_format) const;
 
    private:
     ba2_profile(ba2_header_layout layout, ba2_subtype subtype, std::uint32_t version,

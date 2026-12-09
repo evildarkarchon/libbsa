@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "support/dds_test_helpers.hpp"
 #include "support/private_temp_root.hpp"
 
 #include <detail/bethesda_hash.hpp>
@@ -419,9 +420,10 @@ void require_analyzes_valid_source_case(const nlohmann::json& source_case) {
     CHECK(analysis.value().metadata.array_size ==
           source_case.at("array_size").get<std::uint32_t>());
     CHECK(analysis.value().metadata.is_cubemap == source_case.at("is_cubemap").get<bool>());
-    CHECK_FALSE(analysis.value().dds_bytes.empty());
-    CHECK_FALSE(analysis.value().image_payload_bytes.empty());
-    CHECK_FALSE(analysis.value().subresources.empty());
+    REQUIRE_FALSE(analysis.value().subresources.empty());
+    for (const auto& subresource : analysis.value().subresources) {
+        CHECK_FALSE(subresource.bytes.empty());
+    }
 }
 
 const nlohmann::json& valid_source_case(const nlohmann::json& manifest, std::string_view id) {
@@ -477,7 +479,7 @@ void require_extracted_matches_source(std::span<const std::byte> dds_bytes,
     auto extracted = libbsa::texture::analyze_dds_source(dds_bytes);
     REQUIRE(extracted.has_value());
     require_metadata_matches_source(extracted.value().metadata, source);
-    CHECK(extracted.value().image_payload_bytes == source.image_payload_bytes);
+    libbsa::tests::require_subresources_match(extracted.value().subresources, source.subresources);
 }
 
 void require_reader_backed_entry(const libbsa::archive_reader& reader,
@@ -786,10 +788,11 @@ TEST_CASE("BA2 DX10 writer rejects Starfield-only DDS formats for Fallout 4 arch
     const auto manifest =
         read_json_file(generated_source_dir() / "ba2_dx10_writer_sources_manifest.json");
 
-    for (const auto id : {"bc1_unorm_srgb", "bc5_snorm", "bc6h_uf16", "bc7_unorm_srgb",
+    for (const auto id : {"bc1_unorm_srgb", "bc5_snorm", "bc6h_uf16", "bc6h_sf16", "bc7_unorm_srgb",
                           "r8g8b8a8_unorm_srgb", "r8g8b8a8_snorm"}) {
         const auto& source_case = valid_source_case(manifest, id);
         const auto source_path = generated_source_dir() / source_case.at("file").get<std::string>();
+        const auto archive_path = source_case.at("archive_path").get<std::string>();
         INFO("Starfield-only format: " << id);
 
         const auto bytes = read_binary_file(source_path);
@@ -797,15 +800,19 @@ TEST_CASE("BA2 DX10 writer rejects Starfield-only DDS formats for Fallout 4 arch
         REQUIRE(analysis.has_value());
 
         libbsa::ba2_dx10_writer fallout4_writer{libbsa::ba2_dx10_target::fallout4};
-        auto fallout4_added = fallout4_writer.add_file(
-            source_case.at("archive_path").get<std::string>(), source_path.string());
+        auto fallout4_added = fallout4_writer.add_file(archive_path, source_path.string());
         REQUIRE_FALSE(fallout4_added.has_value());
         CHECK(fallout4_added.error().code == libbsa::error_code::format_error);
+        CHECK(fallout4_added.error().message ==
+              "BA2 DX10 Fallout 4 target does not support BC6, SRGB, or SNORM DDS formats");
 
-        libbsa::ba2_dx10_writer starfield_writer{libbsa::ba2_dx10_target::starfield_v3};
-        auto starfield_added = starfield_writer.add_file(
-            source_case.at("archive_path").get<std::string>(), source_path.string());
-        REQUIRE(starfield_added.has_value());
+        libbsa::ba2_dx10_writer starfield_v2_writer{libbsa::ba2_dx10_target::starfield_v2};
+        auto starfield_v2_added = starfield_v2_writer.add_file(archive_path, source_path.string());
+        REQUIRE(starfield_v2_added.has_value());
+
+        libbsa::ba2_dx10_writer starfield_v3_writer{libbsa::ba2_dx10_target::starfield_v3};
+        auto starfield_v3_added = starfield_v3_writer.add_file(archive_path, source_path.string());
+        REQUIRE(starfield_v3_added.has_value());
     }
 }
 
@@ -1054,13 +1061,10 @@ TEST_CASE("BA2 DX10 writer snapshot directory names are unpredictable",
     CHECK(suffixes.front() != suffixes.back());
     // A counter-derived name differs only in its final digits. Require the two
     // suffixes to diverge somewhere other than the very end.
-    const auto shared_prefix =
-        static_cast<std::size_t>(std::distance(suffixes.front().begin(),
-                                               std::mismatch(suffixes.front().begin(),
-                                                             suffixes.front().end(),
-                                                             suffixes.back().begin(),
-                                                             suffixes.back().end())
-                                                   .first));
+    const auto shared_prefix = static_cast<std::size_t>(std::distance(
+        suffixes.front().begin(), std::mismatch(suffixes.front().begin(), suffixes.front().end(),
+                                                suffixes.back().begin(), suffixes.back().end())
+                                      .first));
     INFO("snapshot suffixes: " << suffixes.front() << " and " << suffixes.back());
     CHECK(shared_prefix < suffixes.front().size() / 2U);
 
@@ -1226,6 +1230,37 @@ TEST_CASE(
     REQUIRE_FALSE(added.has_value());
     CHECK(added.error().code == libbsa::error_code::format_error);
     CHECK(new_snapshot_directories_since(before).empty());
+}
+
+TEST_CASE(
+    "BA2 DX10 writer fails fast on unsupported Starfield v3 compression method "
+    "in add_file without leaving a snapshot directory",
+    "[unit][ba2_dx10_writer][bounded_memory_policy][cleanup][add]") {
+    const auto before = snapshot_directories();
+    const auto manifest =
+        read_json_file(generated_source_dir() / "ba2_dx10_writer_sources_manifest.json");
+    const auto& source_case = valid_source_case(manifest, "bc1_unorm");
+    const auto source_path =
+        (generated_source_dir() / source_case.at("file").get<std::string>()).string();
+    const auto archive_path = source_case.at("archive_path").get<std::string>();
+
+    libbsa::ba2_dx10_writer_options options;
+    options.starfield_compression_method = 99U;
+
+    libbsa::ba2_dx10_writer starfield_v3_writer{libbsa::ba2_dx10_target::starfield_v3, options};
+    auto starfield_v3_added = starfield_v3_writer.add_file(archive_path, source_path);
+
+    REQUIRE_FALSE(starfield_v3_added.has_value());
+    CHECK(starfield_v3_added.error().code == libbsa::error_code::unsupported);
+    CHECK(starfield_v3_added.error().message ==
+          "BA2 DX10 Starfield v3 compression method is unsupported");
+    CHECK(new_snapshot_directories_since(before).empty());
+
+    // Starfield v2 has no CompressionMethod header field and must continue to
+    // ignore starfield_compression_method during add_file.
+    libbsa::ba2_dx10_writer starfield_v2_writer{libbsa::ba2_dx10_target::starfield_v2, options};
+    auto starfield_v2_added = starfield_v2_writer.add_file(archive_path, source_path);
+    REQUIRE(starfield_v2_added.has_value());
 }
 
 TEST_CASE(

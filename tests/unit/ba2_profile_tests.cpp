@@ -238,3 +238,111 @@ TEST_CASE("ba2_profile rejects unsupported subtype magic", "[unit][ba2_profile]"
     CHECK(subtype.error().code == libbsa::error_code::unsupported);
     CHECK(subtype.error().message == "BA2 subtype is not GNRL or DX10");
 }
+
+TEST_CASE("ba2_profile validates DX10 texture formats against target allowlists",
+          "[unit][ba2_profile][dds]") {
+    constexpr auto fallout4_allowed_formats =
+        std::to_array<std::uint32_t>({28U, 61U, 71U, 77U, 80U, 83U, 87U, 98U});
+    constexpr auto starfield_only_formats =
+        std::to_array<std::uint32_t>({29U, 31U, 72U, 84U, 95U, 96U, 99U});
+    constexpr auto unsupported_formats =
+        std::to_array<std::uint32_t>({0U, 2U, 65U, 74U, 88U, 999U});
+
+    const auto make_dx10_writer = [](libbsa::ba2_dx10_target target,
+                                     std::uint32_t starfield_compression_method = 0U) {
+        libbsa::ba2_dx10_writer_options options;
+        options.starfield_compression_method = starfield_compression_method;
+        auto profile = libbsa::formats::ba2::make_ba2_profile_for_dx10_writer(target, options);
+        REQUIRE(profile.has_value());
+        return profile.value();
+    };
+
+    const auto fo4_v7 = libbsa::formats::ba2::make_ba2_profile_from_header(
+        libbsa::formats::ba2::ba2_fallout4_ng_v7_version, libbsa::formats::ba2::ba2_subtype::dx10,
+        {});
+    REQUIRE(fo4_v7.has_value());
+    const auto fo4_v8 = libbsa::formats::ba2::make_ba2_profile_from_header(
+        libbsa::formats::ba2::ba2_fallout4_ng_v8_version, libbsa::formats::ba2::ba2_subtype::dx10,
+        {});
+    REQUIRE(fo4_v8.has_value());
+
+    const auto fallout4_profiles = std::to_array<libbsa::formats::ba2::ba2_profile>({
+        make_dx10_writer(libbsa::ba2_dx10_target::fallout4),
+        fo4_v7.value(),
+        fo4_v8.value(),
+    });
+    const auto starfield_profiles = std::to_array<libbsa::formats::ba2::ba2_profile>({
+        make_dx10_writer(libbsa::ba2_dx10_target::starfield_v2),
+        make_dx10_writer(libbsa::ba2_dx10_target::starfield_v3,
+                         libbsa::formats::ba2::ba2_starfield_compression_deflate),
+        make_dx10_writer(libbsa::ba2_dx10_target::starfield_v3,
+                         libbsa::formats::ba2::ba2_starfield_compression_lz4_block),
+    });
+
+    for (const auto& profile : fallout4_profiles) {
+        INFO("Fallout 4 DX10 profile version " << profile.version());
+        for (const auto format : fallout4_allowed_formats) {
+            INFO("DXGI format " << format);
+            CHECK(profile.validate_dx10_texture_format(format).has_value());
+        }
+        for (const auto format : starfield_only_formats) {
+            INFO("Starfield-only DXGI format " << format);
+            const auto result = profile.validate_dx10_texture_format(format);
+            REQUIRE_FALSE(result.has_value());
+            CHECK(result.error().code == libbsa::error_code::format_error);
+            CHECK(result.error().message ==
+                  "BA2 DX10 Fallout 4 target does not support BC6, SRGB, or SNORM DDS formats");
+        }
+        for (const auto format : unsupported_formats) {
+            INFO("Unsupported DXGI format " << format);
+            const auto result = profile.validate_dx10_texture_format(format);
+            REQUIRE_FALSE(result.has_value());
+            CHECK(result.error().code == libbsa::error_code::format_error);
+            CHECK(result.error().message ==
+                  "DDS source format is unsupported by the BA2 DX10 writer");
+        }
+    }
+
+    for (const auto& profile : starfield_profiles) {
+        INFO("Starfield DX10 profile version " << profile.version());
+        for (const auto format : fallout4_allowed_formats) {
+            INFO("DXGI format " << format);
+            CHECK(profile.validate_dx10_texture_format(format).has_value());
+        }
+        for (const auto format : starfield_only_formats) {
+            INFO("Starfield-only DXGI format " << format);
+            CHECK(profile.validate_dx10_texture_format(format).has_value());
+        }
+        for (const auto format : unsupported_formats) {
+            INFO("Unsupported DXGI format " << format);
+            const auto result = profile.validate_dx10_texture_format(format);
+            REQUIRE_FALSE(result.has_value());
+            CHECK(result.error().code == libbsa::error_code::format_error);
+            CHECK(result.error().message ==
+                  "DDS source format is unsupported by the BA2 DX10 writer");
+        }
+    }
+}
+
+TEST_CASE("ba2_profile rejects DX10 texture format validation on GNRL profiles",
+          "[unit][ba2_profile][dds]") {
+    constexpr auto targets = std::to_array<libbsa::ba2_gnrl_target>({
+        libbsa::ba2_gnrl_target::fallout4,
+        libbsa::ba2_gnrl_target::starfield_v2,
+        libbsa::ba2_gnrl_target::starfield_v3,
+    });
+
+    for (const auto target : targets) {
+        auto profile = libbsa::formats::ba2::make_ba2_profile_for_gnrl_writer(
+            target, libbsa::ba2_gnrl_writer_options{});
+        REQUIRE(profile.has_value());
+        REQUIRE(profile.value().is_gnrl());
+
+        for (const auto format : std::to_array<std::uint32_t>({71U, 99U, 999U})) {
+            INFO("DXGI format " << format);
+            const auto result = profile.value().validate_dx10_texture_format(format);
+            REQUIRE_FALSE(result.has_value());
+            CHECK(result.error().code == libbsa::error_code::invalid_argument);
+        }
+    }
+}

@@ -53,6 +53,13 @@ struct planned_texture_chunk {
     std::uint64_t raw_size;
 };
 
+/// Reports whether a numeric DXGI format identifier is in the supported BA2
+/// DX10 layout geometry table.
+///
+/// Keeps block-geometry descriptors internal to `dds_layout` so callers can
+/// query format support without duplicating the format table.
+[[nodiscard]] bool is_supported_dxgi_format(std::uint32_t dxgi_format) noexcept;
+
 /// Builds `DDS ` + `DDS_HEADER` + `DDS_HEADER_DXT10` bytes for a BA2 texture
 /// layout.
 ///

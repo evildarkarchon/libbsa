@@ -74,6 +74,11 @@ result<void> ba2_dx10_writer::add_file(std::string_view archive_path,
                      "BA2 DX10 DDS source host path must not be empty"};
     }
 
+    auto profile = formats::ba2::make_ba2_profile_for_dx10_writer(state_->target, state_->options);
+    if (!profile) {
+        return profile.error();
+    }
+
     const bool snapshot_dir_was_empty = state_->snapshot_dir.empty();
     auto snapshot_dir = formats::ba2::ba2_dx10_ensure_snapshot_directory(state_->snapshot_dir);
     if (!snapshot_dir) {
@@ -81,7 +86,7 @@ result<void> ba2_dx10_writer::add_file(std::string_view archive_path,
     }
 
     auto entry = formats::ba2::ba2_dx10_make_writer_entry(
-        archive_path, dds_host_path, state_->target, state_->snapshot_dir, state_->entries.size());
+        archive_path, dds_host_path, profile.value(), state_->snapshot_dir, state_->entries.size());
     if (!entry) {
         if (snapshot_dir_was_empty) {
             state_->cleanup_snapshot_dir();
@@ -140,7 +145,7 @@ result<void> write_ba2_dx10_archive(ba2_dx10_target target, const ba2_dx10_write
         return output_path.error();
     }
 
-    auto validated = ba2_dx10_validate_entries(target, entries);
+    auto validated = ba2_dx10_validate_entries(profile.value(), entries);
     if (!validated) {
         return validated.error();
     }
