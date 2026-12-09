@@ -8,44 +8,22 @@
 #include <detail/host_file_path.hpp>
 #include <detail/writer_publish.hpp>
 
-#include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <memory>
 #include <span>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 namespace libbsa {
 
 struct ba2_dx10_writer::state {
     ba2_dx10_target target;
     ba2_dx10_writer_options options;
-    std::vector<formats::ba2::ba2_dx10_writer_entry> entries;
-    std::filesystem::path snapshot_dir;
+    formats::ba2::ba2_dx10_snapshot_store snapshots;
     bool consumed{false};
 
     state(ba2_dx10_target selected_target, ba2_dx10_writer_options selected_options)
         : target(selected_target), options(selected_options) {}
-
-    /// Removes the writer-owned snapshot directory without changing the primary
-    /// result that triggered cleanup.
-    void cleanup_snapshot_dir() noexcept {
-        std::error_code fs_error;
-        // D-10 keeps cleanup best-effort so validation, write, or publish failures
-        // remain visible to callers.
-        if (!snapshot_dir.empty()) {
-            std::filesystem::remove_all(snapshot_dir, fs_error);
-            snapshot_dir.clear();
-        }
-    }
-
-    ~state() {
-        // Destruction remains a safety net for abandoned writers that never reached
-        // write_to cleanup.
-        cleanup_snapshot_dir();
-    }
 };
 
 ba2_dx10_writer::ba2_dx10_writer(ba2_dx10_target target)
@@ -79,25 +57,9 @@ result<void> ba2_dx10_writer::add_file(std::string_view archive_path,
         return profile.error();
     }
 
-    const bool snapshot_dir_was_empty = state_->snapshot_dir.empty();
-    auto snapshot_dir = formats::ba2::ba2_dx10_ensure_snapshot_directory(state_->snapshot_dir);
-    if (!snapshot_dir) {
-        return snapshot_dir.error();
-    }
-
-    auto entry = formats::ba2::ba2_dx10_make_writer_entry(
-        archive_path, dds_host_path, profile.value(), state_->snapshot_dir, state_->entries.size());
-    if (!entry) {
-        if (snapshot_dir_was_empty) {
-            state_->cleanup_snapshot_dir();
-        }
-        return entry.error();
-    }
-
     // D-17 keeps add-time ownership while avoiding a long-lived full DDS byte
     // vector in writer state.
-    state_->entries.push_back(std::move(entry.value()));
-    return {};
+    return state_->snapshots.stage_file(archive_path, dds_host_path, profile.value());
 }
 
 result<void> ba2_dx10_writer::write_to(std::string_view host_path) const {
@@ -115,9 +77,10 @@ result<void> ba2_dx10_writer::write_to(std::string_view host_path,
     // D-03 keeps one-shot semantics local to BA2 DX10 because snapshot files are
     // discarded after an attempt.
     state_->consumed = true;
-    auto written = formats::ba2::write_ba2_dx10_archive(
-        state_->target, state_->options, state_->entries, host_path, execution.worker_count);
-    state_->cleanup_snapshot_dir();
+    auto written = formats::ba2::write_ba2_dx10_archive(state_->target, state_->options,
+                                                        state_->snapshots.entries(), host_path,
+                                                        execution.worker_count);
+    state_->snapshots.clear();
     if (!written) {
         return written.error();
     }

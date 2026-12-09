@@ -1,32 +1,14 @@
 #pragma once
 
-#include <libbsa/archive.hpp>
+#include "formats/ba2/ba2_dx10_prepare.hpp"
+
 #include <libbsa/writer.hpp>
 
-#include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <span>
-#include <string>
 #include <string_view>
-#include <vector>
 
 namespace libbsa::formats::ba2 {
-
-struct ba2_dx10_subresource_snapshot {
-    std::uint32_t array_index{};
-    std::uint32_t face_index{};
-    std::uint32_t mip{};
-    std::uint64_t size{};
-    std::filesystem::path snapshot_path;
-};
-
-struct ba2_dx10_writer_entry {
-    std::string archive_path_original;
-    std::string archive_path_canonical;
-    texture_metadata metadata;
-    std::vector<ba2_dx10_subresource_snapshot> subresources;
-};
 
 /// Validates and publishes one BA2 DX10 archive through a Finalization Workspace.
 ///
