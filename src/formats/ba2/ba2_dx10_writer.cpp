@@ -159,8 +159,8 @@ result<void> write_ba2_dx10_archive(ba2_dx10_target target, const ba2_dx10_write
     return detail::publish_writer_output(
         output_path.value().resolved, options.overwrite_existing, "BA2 DX10 writer",
         [&](const detail::finalization_workspace& workspace) -> result<void> {
-            auto prepared =
-                ba2_dx10_prepare_entries(profile.value(), options, entries, worker_count);
+            auto prepared = ba2_dx10_prepare_entries(
+                profile.value(), options.max_decoded_chunk_bytes, entries, worker_count);
             if (!prepared) {
                 return prepared.error();
             }

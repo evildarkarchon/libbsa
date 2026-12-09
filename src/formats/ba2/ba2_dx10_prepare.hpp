@@ -65,7 +65,7 @@ result<void> ba2_dx10_validate_entries(const ba2_profile& profile,
 /// Prepares BA2 DX10 entries by planning chunks, compressing payloads, hashing
 /// names, and sorting records.
 result<std::vector<ba2_dx10_prepared_entry>> ba2_dx10_prepare_entries(
-    const ba2_profile& profile, const ba2_dx10_writer_options& options,
+    const ba2_profile& profile, std::uint32_t max_decoded_chunk_bytes,
     std::span<const ba2_dx10_writer_entry> entries, std::uint32_t worker_count);
 
 }  // namespace libbsa::formats::ba2
