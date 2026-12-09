@@ -1,6 +1,8 @@
 #include <libbsa/libbsa.hpp>
 
 #include "formats/bsa/bsa_archive_opening.hpp"
+#include "formats/bsa/tes4_bsa_parser.hpp"
+#include "formats/bsa/tes4_bsa_profile.hpp"
 
 #include <detail/host_file.hpp>
 
@@ -280,4 +282,52 @@ TEST_CASE(
     CHECK(opened.error().code == libbsa::error_code::unsupported);
     const scoped_handle exclusive_writer{invalid_archive.path(), GENERIC_WRITE | DELETE, 0U};
     CHECK(exclusive_writer.valid());
+}
+
+TEST_CASE("TES4 BSA materialization rejects a mismatched TES4 BSA Profile before table sizing",
+          "[unit][fixture][malformed][bsa_archive_opening]") {
+    constexpr libbsa::detail::host_file_context context{
+        "failed to open test BSA observation", "failed to inspect test BSA observation",
+        "failed to read test BSA observation", "test BSA observation changed",
+        "test BSA observation"};
+
+    // Full v103 archive paired with a v104 profile.
+    {
+        temporary_archive archive;
+        archive.copy_generated("tes4_v103.bsa");
+        auto observation =
+            libbsa::detail::host_file_observation::open_native(archive.path(), context);
+        REQUIRE(observation.has_value());
+        auto mismatched_profile = libbsa::formats::bsa::make_tes4_bsa_profile_from_header(104U);
+        REQUIRE(mismatched_profile.has_value());
+
+        auto materialized = libbsa::formats::bsa::materialize_tes4_bsa_archive(
+            observation.value(), mismatched_profile.value());
+
+        REQUIRE_FALSE(materialized.has_value());
+        CHECK(materialized.error().code == libbsa::error_code::format_error);
+        CHECK(materialized.error().message ==
+              "TES4 BSA detected version does not match parsed header");
+    }
+
+    // Header-only v103 observation paired with a v105 profile (different folder-record width):
+    // proves header.version != profile.version() runs immediately after parsing the fixed header,
+    // before profile-derived table sizing can reject the short file.
+    {
+        temporary_archive archive;
+        archive.write(generated_header("tes4_v103.bsa", 36U));
+        auto observation =
+            libbsa::detail::host_file_observation::open_native(archive.path(), context);
+        REQUIRE(observation.has_value());
+        auto mismatched_profile = libbsa::formats::bsa::make_tes4_bsa_profile_from_header(105U);
+        REQUIRE(mismatched_profile.has_value());
+
+        auto materialized = libbsa::formats::bsa::materialize_tes4_bsa_archive(
+            observation.value(), mismatched_profile.value());
+
+        REQUIRE_FALSE(materialized.has_value());
+        CHECK(materialized.error().code == libbsa::error_code::format_error);
+        CHECK(materialized.error().message ==
+              "TES4 BSA detected version does not match parsed header");
+    }
 }
