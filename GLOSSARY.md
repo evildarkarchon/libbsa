@@ -53,7 +53,7 @@ A single **Host File Observation** that resolves one TES3 or TES4-family BSA arc
 _Avoid_: BSA detection pass, BSA parser dispatch
 
 **BA2 Profile**:
-A resolved description of a BA2 archive family member: its variant, subtype, header shape, and payload compression meaning.
+A resolved description of a BA2 archive family member: its variant, subtype, header shape, payload compression meaning, and (for DX10) writer texture format eligibility.
 _Avoid_: BA2 mode, BA2 target info, raw version fields
 
 **BA2 Header Layout**:
