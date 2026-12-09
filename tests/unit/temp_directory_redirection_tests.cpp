@@ -53,7 +53,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "formats/ba2/ba2_dx10_snapshot_builder.hpp"
+#include <libbsa/writer.hpp>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -71,6 +71,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <vector>
 
 namespace {
 
@@ -364,11 +365,30 @@ TEST_CASE("libbsa library code observes a repointed temp root", "[unit][temp_dir
     // calls. That is what lets issue #60 isolate libbsa's temp state by
     // repointing the environment instead of threading a path helper through the
     // library.
+    const auto fixture_path = std::filesystem::path{LIBBSA_SOURCE_DIR} / "tests" / "fixtures" /
+                              "generated" / "source" / "ba2_dx10_bc1_unorm.dds";
+    const auto u8_fixture = fixture_path.u8string();
+    const std::string utf8_fixture_path{reinterpret_cast<const char*>(u8_fixture.data()),
+                                        u8_fixture.size()};
     std::filesystem::path snapshot_dir;
-    const auto ensured = libbsa::formats::ba2::ba2_dx10_ensure_snapshot_directory(snapshot_dir);
-    REQUIRE(ensured.has_value());
-    REQUIRE_FALSE(snapshot_dir.empty());
-    CHECK(names_same_directory(snapshot_dir.parent_path(), private_root.path()));
+    {
+        libbsa::ba2_dx10_writer writer{libbsa::ba2_dx10_target::fallout4};
+        const auto added = writer.add_file("textures/temp-root-redirection.dds", utf8_fixture_path);
+        REQUIRE(added.has_value());
+
+        std::vector<std::filesystem::path> snapshot_dirs;
+        for (const auto& entry : std::filesystem::directory_iterator(private_root.path())) {
+            if (entry.is_directory() &&
+                entry.path().filename().string().starts_with("libbsa-dx10-snapshot-")) {
+                snapshot_dirs.push_back(entry.path());
+            }
+        }
+        REQUIRE(snapshot_dirs.size() == 1U);
+        snapshot_dir = snapshot_dirs.front();
+        CHECK(names_same_directory(snapshot_dir.parent_path(), private_root.path()));
+    }
+
+    CHECK_FALSE(std::filesystem::exists(snapshot_dir));
 }
 
 TEST_CASE("repointing the temp environment is reverted for later tests", "[unit][temp_directory]") {
