@@ -32,6 +32,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -136,33 +137,28 @@ result<void> write_snapshot_file(const std::filesystem::path& snapshot_path,
     return {};
 }
 
-result<std::uint32_t> checked_u32(std::uint64_t value, std::string_view description) {
-    if (value > std::numeric_limits<std::uint32_t>::max()) {
-        return error{error_code::format_error, std::string{description} + " exceeds UInt32 range"};
+template <typename Target>
+constexpr std::string_view narrow_range_name() noexcept {
+    if constexpr (std::is_same_v<Target, std::uint8_t>) {
+        return "UInt8";
+    } else if constexpr (std::is_same_v<Target, std::uint16_t>) {
+        return "UInt16";
+    } else if constexpr (std::is_same_v<Target, std::uint32_t>) {
+        return "UInt32";
+    } else {
+        static_assert(std::is_same_v<Target, std::size_t>);
+        return "platform size";
     }
-    return static_cast<std::uint32_t>(value);
 }
 
-result<std::uint16_t> checked_u16(std::uint64_t value, std::string_view description) {
-    if (value > std::numeric_limits<std::uint16_t>::max()) {
-        return error{error_code::format_error, std::string{description} + " exceeds UInt16 range"};
+template <typename Target>
+result<Target> checked_narrow(std::uint64_t value, std::string_view description) {
+    if (value > std::numeric_limits<Target>::max()) {
+        return error{error_code::format_error, std::string{description} + " exceeds " +
+                                                   std::string{narrow_range_name<Target>()} +
+                                                   " range"};
     }
-    return static_cast<std::uint16_t>(value);
-}
-
-result<std::uint8_t> checked_u8(std::uint64_t value, std::string_view description) {
-    if (value > std::numeric_limits<std::uint8_t>::max()) {
-        return error{error_code::format_error, std::string{description} + " exceeds UInt8 range"};
-    }
-    return static_cast<std::uint8_t>(value);
-}
-
-result<std::size_t> checked_size_t(std::uint64_t value, std::string_view description) {
-    if (value > std::numeric_limits<std::size_t>::max()) {
-        return error{error_code::format_error,
-                     std::string{description} + " exceeds platform size range"};
-    }
-    return static_cast<std::size_t>(value);
+    return static_cast<Target>(value);
 }
 
 result<void> append_snapshot_bytes(std::vector<std::byte>& bytes,
@@ -234,7 +230,7 @@ result<ba2_dx10_prepared_chunk> assemble_chunk(const ba2_profile& profile,
         return error{error_code::format_error,
                      "BA2 DX10 planned chunk size does not match source DDS bytes"};
     }
-    auto raw_capacity = checked_size_t(planned.raw_size, "BA2 DX10 raw chunk size");
+    auto raw_capacity = checked_narrow<std::size_t>(planned.raw_size, "BA2 DX10 raw chunk size");
     if (!raw_capacity) {
         return raw_capacity.error();
     }
@@ -258,7 +254,7 @@ result<ba2_dx10_prepared_chunk> assemble_chunk(const ba2_profile& profile,
         return error{error_code::format_error,
                      "BA2 DX10 writer refuses to serialize an empty texture chunk"};
     }
-    auto raw_size = checked_u32(raw_bytes.size(), "BA2 DX10 raw chunk size");
+    auto raw_size = checked_narrow<std::uint32_t>(raw_bytes.size(), "BA2 DX10 raw chunk size");
     if (!raw_size) {
         return raw_size.error();
     }
@@ -272,7 +268,8 @@ result<ba2_dx10_prepared_chunk> assemble_chunk(const ba2_profile& profile,
     if (!compressed) {
         return compressed.error();
     }
-    auto packed_size = checked_u32(compressed.value().size(), "BA2 DX10 packed chunk size");
+    auto packed_size =
+        checked_narrow<std::uint32_t>(compressed.value().size(), "BA2 DX10 packed chunk size");
     if (!packed_size) {
         return packed_size.error();
     }
@@ -280,8 +277,8 @@ result<ba2_dx10_prepared_chunk> assemble_chunk(const ba2_profile& profile,
     // point; release assembled DDS bytes before carrying preparation forward.
     std::vector<std::byte>{}.swap(raw_bytes);
     auto payload = detail::stored_payload::from_owned_bytes(std::move(compressed).value());
-    auto start_mip = checked_u16(planned.start_mip, "BA2 DX10 chunk start mip");
-    auto end_mip = checked_u16(planned.end_mip, "BA2 DX10 chunk end mip");
+    auto start_mip = checked_narrow<std::uint16_t>(planned.start_mip, "BA2 DX10 chunk start mip");
+    auto end_mip = checked_narrow<std::uint16_t>(planned.end_mip, "BA2 DX10 chunk end mip");
     if (!start_mip || !end_mip) {
         return !start_mip ? start_mip.error() : end_mip.error();
     }
@@ -314,11 +311,13 @@ result<ba2_dx10_prepared_entry> assemble_planned_entry(const ba2_profile& profil
         return identity.error();
     }
 
-    auto chunk_count = checked_u8(planned_chunks.value().size(), "BA2 DX10 chunk count");
-    auto height = checked_u16(entry.metadata.height, "BA2 DX10 texture height");
-    auto width = checked_u16(entry.metadata.width, "BA2 DX10 texture width");
-    auto mip_count = checked_u8(entry.metadata.mip_count, "BA2 DX10 mip count");
-    auto dxgi_format = checked_u8(entry.metadata.dxgi_format, "BA2 DX10 DXGI format");
+    auto chunk_count =
+        checked_narrow<std::uint8_t>(planned_chunks.value().size(), "BA2 DX10 chunk count");
+    auto height = checked_narrow<std::uint16_t>(entry.metadata.height, "BA2 DX10 texture height");
+    auto width = checked_narrow<std::uint16_t>(entry.metadata.width, "BA2 DX10 texture width");
+    auto mip_count = checked_narrow<std::uint8_t>(entry.metadata.mip_count, "BA2 DX10 mip count");
+    auto dxgi_format =
+        checked_narrow<std::uint8_t>(entry.metadata.dxgi_format, "BA2 DX10 DXGI format");
     if (!chunk_count || !height || !width || !mip_count || !dxgi_format) {
         return !chunk_count
                    ? chunk_count.error()

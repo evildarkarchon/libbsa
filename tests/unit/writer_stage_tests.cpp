@@ -14,6 +14,7 @@
 #include "formats/bsa/tes4_bsa_prepare.hpp"
 #include "formats/bsa/tes4_bsa_profile.hpp"
 #include "formats/bsa/tes4_bsa_serialize.hpp"
+#include "support/child_test_process.hpp"
 #include "texture/dds_layout.hpp"
 #include "texture/directxtex_analyzer.hpp"
 
@@ -41,7 +42,6 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
-#include <optional>
 #include <set>
 #include <span>
 #include <sstream>
@@ -118,41 +118,11 @@ std::set<std::filesystem::path> dx10_snapshot_directories_under(const std::files
 class scoped_stage_temp_redirect {
    public:
     explicit scoped_stage_temp_redirect(const std::filesystem::path& target_root)
-        : saved_tmp_(read_env(L"TMP")), saved_temp_(read_env(L"TEMP")) {
-        const auto native = target_root.native();
-        REQUIRE(::SetEnvironmentVariableW(L"TMP", native.c_str()) != 0);
-        REQUIRE(::SetEnvironmentVariableW(L"TEMP", native.c_str()) != 0);
-    }
-
-    ~scoped_stage_temp_redirect() {
-        restore_env(L"TMP", saved_tmp_);
-        restore_env(L"TEMP", saved_temp_);
-    }
-
-    scoped_stage_temp_redirect(const scoped_stage_temp_redirect&) = delete;
-    scoped_stage_temp_redirect& operator=(const scoped_stage_temp_redirect&) = delete;
+        : tmp_(L"TMP", target_root), temp_(L"TEMP", target_root) {}
 
    private:
-    static std::optional<std::wstring> read_env(const wchar_t* name) {
-        const DWORD needed = ::GetEnvironmentVariableW(name, nullptr, 0U);
-        if (needed == 0U) {
-            return std::nullopt;
-        }
-        std::wstring value(needed, L'\0');
-        const DWORD written = ::GetEnvironmentVariableW(name, value.data(), needed);
-        if (written == 0U || written >= needed) {
-            return std::nullopt;
-        }
-        value.resize(written);
-        return value;
-    }
-
-    static void restore_env(const wchar_t* name, const std::optional<std::wstring>& value) {
-        ::SetEnvironmentVariableW(name, value.has_value() ? value->c_str() : nullptr);
-    }
-
-    std::optional<std::wstring> saved_tmp_;
-    std::optional<std::wstring> saved_temp_;
+    libbsa::tests::scoped_environment_variable tmp_;
+    libbsa::tests::scoped_environment_variable temp_;
 };
 
 /// Applies an inherit-only NTFS DENY FILE_ADD_FILE ACE on a directory so direct
@@ -292,6 +262,12 @@ std::vector<std::byte> repeated_bytes(std::size_t size, std::uint8_t seed) {
     return bytes;
 }
 
+constexpr std::uint8_t dx10_subresource_fill_seed(std::uint32_t array_index,
+                                                  std::uint32_t face_index,
+                                                  std::uint32_t mip) noexcept {
+    return static_cast<std::uint8_t>(array_index * 31U + face_index * 7U + mip + 1U);
+}
+
 libbsa::formats::ba2::ba2_dx10_writer_entry ba2_dx10_stage_entry(
     std::string archive_path, const libbsa::texture::dds_texture_layout& layout,
     std::string snapshot_prefix) {
@@ -315,9 +291,9 @@ libbsa::formats::ba2::ba2_dx10_writer_entry ba2_dx10_stage_entry(
             for (std::uint32_t mip = 0; mip < layout.mip_count; ++mip) {
                 auto mip_size = libbsa::texture::mip_size_for_format(layout, mip);
                 REQUIRE(mip_size.has_value());
-                auto bytes = repeated_bytes(
-                    static_cast<std::size_t>(mip_size.value()),
-                    static_cast<std::uint8_t>(array_index * 31U + face_index * 7U + mip + 1U));
+                auto bytes =
+                    repeated_bytes(static_cast<std::size_t>(mip_size.value()),
+                                   dx10_subresource_fill_seed(array_index, face_index, mip));
                 const auto snapshot = stage_output_path(
                     snapshot_prefix + "-" + std::to_string(array_index) + "-" +
                     std::to_string(face_index) + "-" + std::to_string(mip) + ".bin");
@@ -338,9 +314,9 @@ std::vector<std::byte> expected_dx10_chunk_bytes(
     for (std::uint32_t mip = planned.start_mip; mip <= planned.end_mip; ++mip) {
         auto mip_size = libbsa::texture::mip_size_for_format(layout, mip);
         REQUIRE(mip_size.has_value());
-        auto bytes = repeated_bytes(static_cast<std::size_t>(mip_size.value()),
-                                    static_cast<std::uint8_t>(planned.array_index * 31U +
-                                                              planned.face_index * 7U + mip + 1U));
+        auto bytes = repeated_bytes(
+            static_cast<std::size_t>(mip_size.value()),
+            dx10_subresource_fill_seed(planned.array_index, planned.face_index, mip));
         expected.insert(expected.end(), bytes.begin(), bytes.end());
     }
     return expected;
@@ -1193,35 +1169,77 @@ TEST_CASE("ba2 dx10 snapshot store defers directory reservation until validation
         (stage_generated_source_dir() / starfield_only.at("file").get<std::string>()).string();
     const auto malformed_dds_path =
         (stage_generated_source_dir() / "ba2_dx10_malformed_truncated.dds").string();
+    const auto missing_dds_path = stage_output_path("does-not-exist-snapshot-store.dds").string();
     const auto fallout4_profile = require_dx10_profile(libbsa::ba2_dx10_target::fallout4);
+
+    // Point TMP/TEMP beneath an existing regular file so any attempt to locate or
+    // reserve a snapshot directory during validation fails immediately with io_error.
+    const auto blocking_file = stage_output_path("snapshot-store-blocking-file.tmp");
+    write_stage_binary_file(blocking_file, bytes_from_text("block"));
+    const auto uncreatable_temp_root = blocking_file / "uncreatable-temp-root";
 
     libbsa::formats::ba2::ba2_dx10_snapshot_store store;
 
-    auto non_dx10 =
-        store.stage_file("textures/non-dx10.dds", valid_dds_path, require_gnrl_profile());
-    REQUIRE_FALSE(non_dx10.has_value());
-    CHECK(non_dx10.error().code == libbsa::error_code::invalid_argument);
+    {
+        scoped_stage_temp_redirect redirect{uncreatable_temp_root};
 
-    auto invalid_archive_path = store.stage_file("", valid_dds_path, fallout4_profile);
-    REQUIRE_FALSE(invalid_archive_path.has_value());
+        auto non_dx10 =
+            store.stage_file("textures/non-dx10.dds", valid_dds_path, require_gnrl_profile());
+        REQUIRE_FALSE(non_dx10.has_value());
+        CHECK(non_dx10.error().code == libbsa::error_code::invalid_argument);
+        CHECK(non_dx10.error().message == "BA2 DX10 writer profile is not DX10");
 
-    auto missing_source = store.stage_file(
-        "textures/missing.dds", (stage_output_path("does-not-exist-snapshot-store.dds")).string(),
-        fallout4_profile);
-    REQUIRE_FALSE(missing_source.has_value());
-    CHECK(missing_source.error().code == libbsa::error_code::io_error);
+        auto empty_host_path = store.stage_file("textures/empty-host.dds", "", fallout4_profile);
+        REQUIRE_FALSE(empty_host_path.has_value());
+        CHECK(empty_host_path.error().code == libbsa::error_code::invalid_argument);
+        CHECK(empty_host_path.error().message == "BA2 DX10 DDS source host path must not be empty");
 
-    auto malformed_dds =
-        store.stage_file("textures/malformed.dds", malformed_dds_path, fallout4_profile);
-    REQUIRE_FALSE(malformed_dds.has_value());
-    CHECK(malformed_dds.error().code == libbsa::error_code::format_error);
+        auto invalid_archive_path = store.stage_file("", valid_dds_path, fallout4_profile);
+        REQUIRE_FALSE(invalid_archive_path.has_value());
+        CHECK(invalid_archive_path.error().code == libbsa::error_code::invalid_argument);
+        CHECK(invalid_archive_path.error().message == "invalid archive virtual path");
 
-    auto rejected_format =
-        store.stage_file("textures/rejected-srgb.dds", starfield_only_path, fallout4_profile);
-    REQUIRE_FALSE(rejected_format.has_value());
-    CHECK(rejected_format.error().code == libbsa::error_code::format_error);
+        auto missing_source =
+            store.stage_file("textures/missing.dds", missing_dds_path, fallout4_profile);
+        REQUIRE_FALSE(missing_source.has_value());
+        CHECK(missing_source.error().code == libbsa::error_code::io_error);
+        CHECK(missing_source.error().message == "BA2 DX10 writer failed to open DDS source");
+
+        auto malformed_dds =
+            store.stage_file("textures/malformed.dds", malformed_dds_path, fallout4_profile);
+        REQUIRE_FALSE(malformed_dds.has_value());
+        CHECK(malformed_dds.error().code == libbsa::error_code::format_error);
+
+        auto rejected_format =
+            store.stage_file("textures/rejected-srgb.dds", starfield_only_path, fallout4_profile);
+        REQUIRE_FALSE(rejected_format.has_value());
+        CHECK(rejected_format.error().code == libbsa::error_code::format_error);
+
+        // Confirm the uncreatable temp root genuinely rejects reservation once validation passes.
+        auto blocked_reservation =
+            store.stage_file("textures/blocked-reservation.dds", valid_dds_path, fallout4_profile);
+        REQUIRE_FALSE(blocked_reservation.has_value());
+        CHECK(blocked_reservation.error().code == libbsa::error_code::io_error);
+        CHECK(blocked_reservation.error().message ==
+              "BA2 DX10 writer failed to locate snapshot temp root");
+    }
 
     CHECK(store.entries().empty());
+    CHECK(dx10_snapshot_directories_under(temp_root) == before);
+
+    // Once TMP/TEMP points at a valid root again, a valid call reserves the directory and succeeds.
+    auto staged = store.stage_file("textures/valid.dds", valid_dds_path, fallout4_profile);
+    REQUIRE(staged.has_value());
+    REQUIRE(store.entries().size() == 1U);
+    REQUIRE_FALSE(store.entries()[0].subresources.empty());
+    const auto snapshot_dir = store.entries()[0].subresources[0].snapshot_path.parent_path();
+    CHECK(std::filesystem::equivalent(snapshot_dir.parent_path(), temp_root));
+    CHECK(std::filesystem::exists(snapshot_dir));
+    CHECK(dx10_snapshot_directories_under(temp_root).contains(snapshot_dir));
+
+    store.clear();
+    CHECK(store.entries().empty());
+    CHECK_FALSE(std::filesystem::exists(snapshot_dir));
     CHECK(dx10_snapshot_directories_under(temp_root) == before);
 }
 
@@ -1454,44 +1472,33 @@ TEST_CASE("ba2 dx10 writer preparation stage routes Fallout 4 and Starfield v3 c
     REQUIRE(planned.has_value());
     REQUIRE(planned.value().size() == 1U);
 
-    const auto fallout4_profile = require_dx10_profile();
-    auto fallout4 = libbsa::formats::ba2::ba2_dx10_prepare_entries(fallout4_profile, 0U,
-                                                                   std::span{&source, 1U}, 1U);
-    REQUIRE(fallout4.has_value());
-    REQUIRE(fallout4.value().size() == 1U);
-    REQUIRE(fallout4.value()[0].chunks.size() == 1U);
-    CHECK(fallout4.value()[0].chunks[0].compression == libbsa::detail::compression_method::zlib);
-    require_decoded_dx10_chunk_matches(fallout4.value()[0].chunks[0], layout, planned.value()[0]);
+    auto require_compression_route = [&](const libbsa::formats::ba2::ba2_profile& profile,
+                                         libbsa::detail::compression_method expected_method) {
+        auto prepared =
+            libbsa::formats::ba2::ba2_dx10_prepare_entries(profile, 0U, std::span{&source, 1U}, 1U);
+        REQUIRE(prepared.has_value());
+        REQUIRE(prepared.value().size() == 1U);
+        REQUIRE(prepared.value()[0].chunks.size() == 1U);
+        CHECK(prepared.value()[0].chunks[0].compression == expected_method);
+        require_decoded_dx10_chunk_matches(prepared.value()[0].chunks[0], layout,
+                                           planned.value()[0]);
+    };
+
+    require_compression_route(require_dx10_profile(), libbsa::detail::compression_method::zlib);
 
     libbsa::ba2_dx10_writer_options starfield_deflate_options;
     starfield_deflate_options.starfield_compression_method =
         libbsa::formats::ba2::ba2_starfield_compression_deflate;
-    const auto starfield_deflate_profile =
-        require_dx10_profile(libbsa::ba2_dx10_target::starfield_v3, starfield_deflate_options);
-    auto starfield_deflate = libbsa::formats::ba2::ba2_dx10_prepare_entries(
-        starfield_deflate_profile, 0U, std::span{&source, 1U}, 1U);
-    REQUIRE(starfield_deflate.has_value());
-    REQUIRE(starfield_deflate.value().size() == 1U);
-    REQUIRE(starfield_deflate.value()[0].chunks.size() == 1U);
-    CHECK(starfield_deflate.value()[0].chunks[0].compression ==
-          libbsa::detail::compression_method::zlib);
-    require_decoded_dx10_chunk_matches(starfield_deflate.value()[0].chunks[0], layout,
-                                       planned.value()[0]);
+    require_compression_route(
+        require_dx10_profile(libbsa::ba2_dx10_target::starfield_v3, starfield_deflate_options),
+        libbsa::detail::compression_method::zlib);
 
     libbsa::ba2_dx10_writer_options starfield_lz4_options;
     starfield_lz4_options.starfield_compression_method =
         libbsa::formats::ba2::ba2_starfield_compression_lz4_block;
-    const auto starfield_lz4_profile =
-        require_dx10_profile(libbsa::ba2_dx10_target::starfield_v3, starfield_lz4_options);
-    auto starfield_lz4 = libbsa::formats::ba2::ba2_dx10_prepare_entries(starfield_lz4_profile, 0U,
-                                                                        std::span{&source, 1U}, 1U);
-    REQUIRE(starfield_lz4.has_value());
-    REQUIRE(starfield_lz4.value().size() == 1U);
-    REQUIRE(starfield_lz4.value()[0].chunks.size() == 1U);
-    CHECK(starfield_lz4.value()[0].chunks[0].compression ==
-          libbsa::detail::compression_method::lz4_block);
-    require_decoded_dx10_chunk_matches(starfield_lz4.value()[0].chunks[0], layout,
-                                       planned.value()[0]);
+    require_compression_route(
+        require_dx10_profile(libbsa::ba2_dx10_target::starfield_v3, starfield_lz4_options),
+        libbsa::detail::compression_method::lz4_block);
 }
 
 TEST_CASE("ba2 dx10 writer layout wires the payload placer to this family",
