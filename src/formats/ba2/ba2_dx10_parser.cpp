@@ -128,6 +128,10 @@ result<std::vector<texture_chunk_metadata>> public_chunks_for(const ba2_dx10_rec
                                            record.dxgi_format,
                                            inferred_array_size(record),
                                            record.cube_maps_raw == ba2_dx10_cubemap_raw};
+        // Target-specific Fallout 4 vs Starfield DX10 texture format gating is
+        // intentionally writer-only (matching TES4 BSA Profile); BA2 Archive
+        // Opening stays permissive and accepts any format `dds_layout` can
+        // reconstruct.
         auto ordered_segments = texture::validate_and_order_chunks(layout, archive_chunks);
         if (!ordered_segments) {
             return ordered_segments.error();

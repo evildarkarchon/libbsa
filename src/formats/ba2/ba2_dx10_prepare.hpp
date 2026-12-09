@@ -46,11 +46,6 @@ struct ba2_dx10_prepared_entry {
     std::vector<ba2_dx10_prepared_chunk> chunks;
 };
 
-/// Validates target-specific DDS DXGI format compatibility before archive
-/// serialization.
-result<void> ba2_dx10_validate_texture_format_for_target(ba2_dx10_target target,
-                                                         std::uint32_t dxgi_format);
-
 /// Ensures the writer has a temporary snapshot directory for add-time DDS
 /// ownership.
 result<void> ba2_dx10_ensure_snapshot_directory(std::filesystem::path& snapshot_dir_path);
@@ -59,12 +54,12 @@ result<void> ba2_dx10_ensure_snapshot_directory(std::filesystem::path& snapshot_
 /// subresource bytes.
 result<ba2_dx10_writer_entry> ba2_dx10_make_writer_entry(std::string_view archive_path,
                                                          std::string_view dds_host_path,
-                                                         ba2_dx10_target target,
+                                                         const ba2_profile& profile,
                                                          const std::filesystem::path& snapshot_dir,
                                                          std::size_t entry_index);
 
 /// Validates BA2 DX10 writer entries before chunk preparation.
-result<void> ba2_dx10_validate_entries(ba2_dx10_target target,
+result<void> ba2_dx10_validate_entries(const ba2_profile& profile,
                                        std::span<const ba2_dx10_writer_entry> entries);
 
 /// Prepares BA2 DX10 entries by planning chunks, compressing payloads, hashing

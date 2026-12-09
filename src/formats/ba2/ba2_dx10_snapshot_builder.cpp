@@ -20,6 +20,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <span>
@@ -28,23 +29,6 @@
 namespace libbsa::formats::ba2 {
 
 namespace {
-
-/// Returns true for DDS DXGI formats accepted by the Starfield DX10 profile but
-/// not Fallout 4.
-bool is_starfield_only_dx10_format(std::uint32_t dxgi_format) noexcept {
-    switch (dxgi_format) {
-        case 29U:  // DXGI_FORMAT_R8G8B8A8_UNORM_SRGB.
-        case 31U:  // DXGI_FORMAT_R8G8B8A8_SNORM.
-        case 72U:  // DXGI_FORMAT_BC1_UNORM_SRGB.
-        case 84U:  // DXGI_FORMAT_BC5_SNORM.
-        case 95U:  // DXGI_FORMAT_BC6H_UF16.
-        case 96U:  // DXGI_FORMAT_BC6H_SF16.
-        case 99U:  // DXGI_FORMAT_BC7_UNORM_SRGB.
-            return true;
-        default:
-            return false;
-    }
-}
 
 constexpr detail::host_file_context ba2_dx10_dds_source_context{
     "BA2 DX10 writer failed to open DDS source", "BA2 DX10 writer failed to inspect DDS source",
@@ -134,23 +118,6 @@ result<void> write_snapshot_file(const std::filesystem::path& snapshot_path,
 
 }  // namespace
 
-result<void> ba2_dx10_validate_texture_format_for_target(ba2_dx10_target target,
-                                                         std::uint32_t dxgi_format) {
-    switch (target) {
-        case ba2_dx10_target::fallout4:
-            if (is_starfield_only_dx10_format(dxgi_format)) {
-                return error{error_code::format_error,
-                             "BA2 DX10 Fallout 4 target does not support BC6, SRGB, or "
-                             "SNORM DDS formats"};
-            }
-            return {};
-        case ba2_dx10_target::starfield_v2:
-        case ba2_dx10_target::starfield_v3:
-            return {};
-    }
-    return error{error_code::invalid_argument, "BA2 DX10 writer target profile is not supported"};
-}
-
 result<void> ba2_dx10_ensure_snapshot_directory(std::filesystem::path& snapshot_dir_path) {
     if (!snapshot_dir_path.empty()) {
         return {};
@@ -164,8 +131,12 @@ result<void> ba2_dx10_ensure_snapshot_directory(std::filesystem::path& snapshot_
 }
 
 result<ba2_dx10_writer_entry> ba2_dx10_build_writer_entry_snapshot(
-    std::string_view archive_path, std::string_view dds_host_path, ba2_dx10_target target,
+    std::string_view archive_path, std::string_view dds_host_path, const ba2_profile& profile,
     const std::filesystem::path& snapshot_dir, std::size_t entry_index) {
+    if (!profile.is_dx10()) {
+        return error{error_code::invalid_argument, "BA2 DX10 writer profile is not DX10"};
+    }
+
     auto path = resolve_ba2_record_path(ba2_subtype::dx10, archive_path,
                                         ba2_record_identity_source::writer_entry);
     if (!path) {
@@ -181,8 +152,7 @@ result<ba2_dx10_writer_entry> ba2_dx10_build_writer_entry_snapshot(
     if (!source) {
         return source.error();
     }
-    auto target_format =
-        ba2_dx10_validate_texture_format_for_target(target, source.value().metadata.dxgi_format);
+    auto target_format = profile.validate_dx10_texture_format(source.value().metadata.dxgi_format);
     if (!target_format) {
         return target_format.error();
     }

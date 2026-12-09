@@ -1,6 +1,7 @@
 #include "formats/ba2/ba2_profile.hpp"
 
 #include "formats/ba2/ba2_constants.hpp"
+#include "texture/dds_layout.hpp"
 
 #include <libbsa/writer.hpp>
 
@@ -55,6 +56,25 @@ entry_compression public_compression_for(detail::compression_method method) noex
             return entry_compression::lz4_frame;
     }
     return entry_compression::deflate;
+}
+
+/// Explicit positive allowlist of DXGI formats supported by Fallout 4 DX10
+/// archives. Keeping this fail-closed ensures formats added to `dds_layout`
+/// later are not silently accepted for Fallout 4 targets.
+bool is_fallout4_dx10_format(std::uint32_t dxgi_format) noexcept {
+    switch (dxgi_format) {
+        case 28U:  // DXGI_FORMAT_R8G8B8A8_UNORM.
+        case 61U:  // DXGI_FORMAT_R8_UNORM.
+        case 71U:  // DXGI_FORMAT_BC1_UNORM.
+        case 77U:  // DXGI_FORMAT_BC3_UNORM.
+        case 80U:  // DXGI_FORMAT_BC4_UNORM.
+        case 83U:  // DXGI_FORMAT_BC5_UNORM.
+        case 87U:  // DXGI_FORMAT_B8G8R8A8_UNORM.
+        case 98U:  // DXGI_FORMAT_BC7_UNORM.
+            return true;
+        default:
+            return false;
+    }
 }
 
 }  // namespace
@@ -146,6 +166,29 @@ detail::compression_method ba2_profile::compressed_payload_method() const noexce
 bool ba2_profile::is_gnrl() const noexcept { return subtype_ == ba2_subtype::gnrl; }
 
 bool ba2_profile::is_dx10() const noexcept { return subtype_ == ba2_subtype::dx10; }
+
+result<void> ba2_profile::validate_dx10_texture_format(std::uint32_t dxgi_format) const {
+    if (!is_dx10()) {
+        return error{error_code::invalid_argument,
+                     "BA2 DX10 texture format validation requires a DX10 profile"};
+    }
+    if (!texture::is_supported_dxgi_format(dxgi_format)) {
+        return error{error_code::format_error,
+                     "DDS source format is unsupported by the BA2 DX10 writer"};
+    }
+    if (layout_.variant == archive_variant::fallout4) {
+        if (!is_fallout4_dx10_format(dxgi_format)) {
+            return error{error_code::format_error,
+                         "BA2 DX10 Fallout 4 target does not support BC6, SRGB, or "
+                         "SNORM DDS formats"};
+        }
+        return {};
+    }
+    if (layout_.variant == archive_variant::starfield) {
+        return {};
+    }
+    return error{error_code::invalid_argument, "BA2 DX10 writer target profile is not supported"};
+}
 
 result<ba2_subtype> ba2_subtype_from_magic(std::uint32_t subtype_magic) {
     if (subtype_magic == ba2_gnrl_magic) {

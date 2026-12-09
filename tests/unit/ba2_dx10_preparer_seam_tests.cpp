@@ -198,9 +198,10 @@ TEST_CASE(
     std::filesystem::remove_all(snapshot_dir);
     std::filesystem::create_directories(snapshot_dir);
 
+    const auto fallout4_profile = require_dx10_profile(libbsa::ba2_dx10_target::fallout4);
     auto built = libbsa::formats::ba2::ba2_dx10_build_writer_entry_snapshot(
-        source_case.at("archive_path").get<std::string>(), scratch_path.string(),
-        libbsa::ba2_dx10_target::fallout4, snapshot_dir, 7U);
+        source_case.at("archive_path").get<std::string>(), scratch_path.string(), fallout4_profile,
+        snapshot_dir, 7U);
 
     REQUIRE(built.has_value());
     CHECK(built.value().metadata.dxgi_format == original_source.value().metadata.dxgi_format);
@@ -220,7 +221,7 @@ TEST_CASE(
     auto unsupported = libbsa::formats::ba2::ba2_dx10_build_writer_entry_snapshot(
         starfield_only.at("archive_path").get<std::string>(),
         (generated_source_dir() / starfield_only.at("file").get<std::string>()).string(),
-        libbsa::ba2_dx10_target::fallout4, snapshot_dir, 8U);
+        fallout4_profile, snapshot_dir, 8U);
     REQUIRE_FALSE(unsupported.has_value());
     CHECK(unsupported.error().code == libbsa::error_code::format_error);
 }
