@@ -6,12 +6,8 @@
 #include <detail/host_file.hpp>
 #include <detail/payload_stream.hpp>
 
-#include <cstddef>
-
 namespace libbsa::formats::ba2 {
 namespace {
-
-constexpr std::size_t extraction_chunk_size = 64U * 1024U;
 
 detail::host_file_context ba2_gnrl_extraction_host_context() noexcept {
     return detail::host_file_context{"failed to open BA2 archive host path for extraction",
@@ -28,19 +24,22 @@ result<void> stream_raw_payload(const detail::host_file_path& host_path,
                      "BA2 GNRL raw payload size does not match stored size"};
     }
 
-    auto input = detail::open_host_file(host_path, ba2_gnrl_extraction_host_context());
-    if (!input) {
-        return input.error();
+    auto observation =
+        detail::host_file_observation::open(host_path, ba2_gnrl_extraction_host_context());
+    if (!observation) {
+        return observation.error();
     }
-    return detail::stream_payload_range(input.value(), entry.payload_offset, entry.stored_size,
-                                        sink, extraction_chunk_size, "BA2 GNRL entry payload");
+    return observation.value().stream(
+        detail::observed_range{entry.payload_offset, entry.stored_size, "BA2 GNRL entry payload"},
+        detail::payload_sink_consumer{sink, "BA2 GNRL entry payload"});
 }
 
 result<void> extract_compressed_payload(const detail::host_file_path& host_path,
                                         const entry_metadata& entry, payload_sink& sink) {
-    auto input = detail::open_host_file(host_path, ba2_gnrl_extraction_host_context());
-    if (!input) {
-        return input.error();
+    auto observation =
+        detail::host_file_observation::open(host_path, ba2_gnrl_extraction_host_context());
+    if (!observation) {
+        return observation.error();
     }
 
     auto method = ba2_compressed_payload_method(ba2_subtype::gnrl, entry.compression);
@@ -51,8 +50,10 @@ result<void> extract_compressed_payload(const detail::host_file_path& host_path,
     // the codec's stable format_error result instead of attempting partial
     // extraction.
     return detail::decompress_payload_exact_to_sink(
-        method.value(), input.value(), entry.payload_offset, entry.stored_size, entry.raw_size,
-        sink, extraction_chunk_size, "BA2 GNRL compressed payload");
+        method.value(), observation.value(),
+        detail::observed_range{entry.payload_offset, entry.stored_size,
+                               "BA2 GNRL compressed payload"},
+        entry.raw_size, sink);
 }
 
 }  // namespace

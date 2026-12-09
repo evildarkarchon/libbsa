@@ -154,7 +154,7 @@ libbsa::detail::stored_payload make_missing_snapshot_payload(
     auto resolved = libbsa::detail::resolve_host_file_path(source_path.string());
     REQUIRE(resolved.has_value());
     auto opened =
-        libbsa::detail::stable_host_file_session::open(resolved.value(), snapshot_source_context);
+        libbsa::detail::host_file_observation::open(resolved.value(), snapshot_source_context);
     REQUIRE(opened.has_value());
     auto payload = libbsa::detail::stored_payload::from_workspace_snapshot(
         literal_bytes({0xEE}), std::move(opened).value(), workspace, snapshot_identity, 1U);

@@ -15,8 +15,8 @@
 #include <detail/payload_stream.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
-#include <fstream>
 #include <map>
 #include <optional>
 #include <string>
@@ -85,10 +85,6 @@ detail::host_file_context archive_open_host_context() noexcept {
         "archive host path bytes"};
 }
 
-result<std::vector<std::byte>> read_detection_prefix(const detail::host_file_path& host_path) {
-    return detail::read_host_file_prefix(host_path, 36U, archive_open_host_context());
-}
-
 /// Finds an entry in the parser-sorted Archive Entry Catalog after applying the
 /// public archive-path normalization contract.
 result<std::optional<entry_metadata>> find_entry_metadata(std::span<const entry_metadata> entries,
@@ -127,9 +123,16 @@ result<archive_reader> archive_reader::open(std::string_view host_path) {
     // Once the public UTF-8 text resolves successfully, this shared path object
     // is the only open/parser I/O route.
 
-    auto prefix = read_detection_prefix(resolved_host_path.value());
-    if (!prefix) {
-        return prefix.error();
+    auto observation = detail::host_file_observation::open(resolved_host_path.value(),
+                                                           archive_open_host_context());
+    if (!observation) {
+        return observation.error();
+    }
+
+    std::array<std::byte, 4U> magic{};
+    auto prefix_size = observation.value().read_prefix_into(magic);
+    if (!prefix_size) {
+        return prefix_size.error();
     }
 
     const auto make_opened_reader = [&](archive_metadata metadata,
@@ -145,15 +148,16 @@ result<archive_reader> archive_reader::open(std::string_view host_path) {
         return reader;
     };
 
-    if (prefix.value().size() >= 4U &&
-        prefix.value()[0] == static_cast<std::byte>(static_cast<unsigned char>('B')) &&
-        prefix.value()[1] == static_cast<std::byte>(static_cast<unsigned char>('T')) &&
-        prefix.value()[2] == static_cast<std::byte>(static_cast<unsigned char>('D')) &&
-        prefix.value()[3] == static_cast<std::byte>(static_cast<unsigned char>('X'))) {
-        // The prefix recognizes only a BTDX candidate. BA2 Archive Opening
-        // independently validates the fixed header through its stabilizing
-        // native read session and owns metadata subtype dispatch.
-        auto ba2_archive = formats::ba2::open_ba2_archive(resolved_host_path.value());
+    if (prefix_size.value() == 4U &&
+        magic[0] == static_cast<std::byte>(static_cast<unsigned char>('B')) &&
+        magic[1] == static_cast<std::byte>(static_cast<unsigned char>('T')) &&
+        magic[2] == static_cast<std::byte>(static_cast<unsigned char>('D')) &&
+        magic[3] == static_cast<std::byte>(static_cast<unsigned char>('X'))) {
+        // The prefix recognizes only a BTDX candidate. Transfer this single
+        // Host File Observation into BA2 Archive Opening so fixed-header
+        // validation and subtype metadata materialization observe the same
+        // stabilized handle.
+        auto ba2_archive = formats::ba2::open_ba2_archive(std::move(observation).value());
         if (!ba2_archive) {
             return ba2_archive.error();
         }
@@ -164,9 +168,10 @@ result<archive_reader> archive_reader::open(std::string_view host_path) {
                                   std::move(ba2_archive.value().entries), extract);
     }
 
-    // BSA Archive Opening independently resolves TES3/TES4 and observes all
-    // metadata through its own stable session, just as BA2 opening does above.
-    auto bsa_archive = formats::bsa::open_bsa_archive(resolved_host_path.value());
+    // Transfer this single Host File Observation into BSA Archive Opening so
+    // TES3/TES4 resolution and metadata materialization observe the same
+    // stabilized handle.
+    auto bsa_archive = formats::bsa::open_bsa_archive(std::move(observation).value());
     if (!bsa_archive) {
         return bsa_archive.error();
     }

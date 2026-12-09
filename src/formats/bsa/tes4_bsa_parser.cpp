@@ -12,6 +12,7 @@
 #include <detail/payload_span_exclusivity.hpp>
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <span>
 #include <string>
@@ -148,21 +149,22 @@ result<opened_bsa_archive> parse_tes4_bsa_archive_impl(std::span<const std::byte
 
 }  // namespace
 
-result<opened_bsa_archive> materialize_tes4_bsa_archive(const bsa_archive_source& source,
-                                                        const tes4_bsa_profile& profile) {
+result<opened_bsa_archive> materialize_tes4_bsa_archive(
+    const detail::host_file_observation& observation, const tes4_bsa_profile& profile) {
     // BSA Archive Opening resolves the TES4 BSA Profile before table sizing,
     // so every version-derived decision shares that observation's header facts.
-    const auto archive_size = source.size();
+    const auto archive_size = observation.size();
     if (archive_size > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max())) {
         return error{error_code::format_error, "TES4 BSA archive exceeds platform limits"};
     }
 
-    auto header_bytes = source.read_exact(0U, tes4_bsa_header_size, "TES4 BSA fixed header");
-    if (!header_bytes) {
-        return header_bytes.error();
+    std::array<std::byte, tes4_bsa_header_size> header_bytes{};
+    auto header_read = observation.read_into(0U, header_bytes, "TES4 BSA fixed header");
+    if (!header_read) {
+        return header_read.error();
     }
 
-    auto header = read_tes4_bsa_header(header_bytes.value());
+    auto header = read_tes4_bsa_header(header_bytes);
     if (!header) {
         return header.error();
     }
@@ -187,14 +189,14 @@ result<opened_bsa_archive> materialize_tes4_bsa_archive(const bsa_archive_source
         return read_bound.error();
     }
 
-    auto table_bytes = source.read_exact(0U, read_bound.value(), "TES4 BSA metadata table");
+    auto table_bytes = observation.read({0U, read_bound.value(), "TES4 BSA metadata table"});
     if (!table_bytes) {
         return table_bytes.error();
     }
 
-    auto read_payload_bytes = [&source](std::uint64_t offset,
-                                        std::size_t count) -> result<std::vector<std::byte>> {
-        return source.read_exact(offset, count, "TES4 BSA payload prefix");
+    auto read_payload_bytes = [&observation](std::uint64_t offset,
+                                             std::size_t count) -> result<std::vector<std::byte>> {
+        return observation.read({offset, count, "TES4 BSA payload prefix"});
     };
     return parse_tes4_bsa_archive_impl(table_bytes.value(), static_cast<std::size_t>(archive_size),
                                        profile, read_payload_bytes);

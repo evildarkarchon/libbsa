@@ -1,10 +1,10 @@
 #pragma once
 
 #include "formats/ba2/ba2_archive_header.hpp"
-#include "formats/ba2/ba2_archive_source.hpp"
 #include "formats/ba2/ba2_record_identity.hpp"
 #include "formats/ba2/ba2_subtype.hpp"
 
+#include <detail/host_file.hpp>
 #include <detail/payload_span_exclusivity.hpp>
 #include <libbsa/result.hpp>
 
@@ -40,10 +40,10 @@ struct ba2_metadata_wording {
     /// Format error reported when a filename-table entry declares a zero-length name.
     std::string_view empty_filename;
 
-    /// Read context passed to the archive source for each UInt16 name length.
+    /// Read context passed to the Host File Observation for each UInt16 name length.
     std::string_view filename_length_read;
 
-    /// Read context passed to the archive source, and to string conversion, for name bytes.
+    /// Read context passed to the Host File Observation, and to string conversion, for name bytes.
     std::string_view filename_bytes_read;
 
     /// Format error reported when a payload span runs past the archive, for
@@ -108,7 +108,7 @@ class ba2_metadata_materialization final {
     ///
     /// Reads exactly `header.file_count()` length-prefixed names (UInt16
     /// little-endian length, then that many name bytes) starting at
-    /// `header.filename_table_offset()`, through `source`. The table is
+    /// `header.filename_table_offset()`, through `observation`. The table is
     /// count-delimited, so the archive size is only a truncation guard; bounding
     /// it by the first payload offset instead would reject the reference layout,
     /// where BSArchPro writes the filename table after every payload. Overlap
@@ -121,7 +121,7 @@ class ba2_metadata_materialization final {
     /// subtype-specific lower-bound check against the record table stays with
     /// each subtype, which is why `records_end` is supplied rather than derived.
     ///
-    /// @param source Stable archive source of the same observation as `header`.
+    /// @param observation Host File Observation shared with `header`.
     /// @param header Validated BA2 Archive Header of this opening.
     /// @param records_end Archive-absolute byte after the subtype record table.
     /// @param wording The subtype's constant wording table; its views must
@@ -129,13 +129,13 @@ class ba2_metadata_materialization final {
     /// @return The materialization, or a `format_error` carrying the subtype's
     ///         truncation or empty-name wording, an allocation `format_error`
     ///         worded with `wording.filename_table_entries` when the name vector
-    ///         cannot be reserved, or any error `source.read_exact` and string
-    ///         conversion report under the subtype's read contexts. A failed
-    ///         name-vector reservation is returned as a result rather than
-    ///         thrown; building an error message can still throw
-    ///         `std::bad_alloc`.
+    ///         cannot be reserved, or any error `observation.read_into`,
+    ///         `observation.read`, and string conversion report under the
+    ///         subtype's read contexts. A failed name-vector reservation is
+    ///         returned as a result rather than thrown; building an error message
+    ///         can still throw `std::bad_alloc`.
     [[nodiscard]] static result<ba2_metadata_materialization> create(
-        const ba2_archive_source& source, const ba2_archive_header& header,
+        const detail::host_file_observation& observation, const ba2_archive_header& header,
         std::uint64_t records_end, const ba2_metadata_wording& wording);
 
     /// Admits one stored payload span, `[offset, offset + stored_size)`.

@@ -2,11 +2,11 @@
 
 #include <libbsa/result.hpp>
 
+#include <detail/host_file.hpp>
+
 #include <cstddef>
 #include <cstdint>
-#include <iosfwd>
 #include <span>
-#include <string_view>
 #include <vector>
 
 namespace libbsa {
@@ -36,17 +36,17 @@ result<std::vector<std::byte>> decompress_payload_exact(compression_method metho
                                                         std::span<const std::byte> input,
                                                         std::size_t expected_size);
 
-/// Decompresses an archive byte range with the selected method and writes
-/// exactly `expected_size` bytes to `sink`.
+/// Decompresses an observed archive byte range with the selected method and
+/// writes exactly `expected_size` bytes to `sink`.
 ///
-/// LZ4 frame payloads use bounded streaming input and output. Zlib and raw
-/// LZ4 block payloads remain explicit whole-buffer fallbacks after validating
-/// that the decoded output size is representable by one byte vector.
-result<void> decompress_payload_exact_to_sink(compression_method method, std::ifstream& input,
-                                              std::uint64_t compressed_offset,
-                                              std::uint64_t compressed_size,
+/// Uncompressed and LZ4 frame payloads use bounded streaming input and output.
+/// Zlib and raw LZ4 block payloads remain explicit whole-buffer fallbacks after
+/// validating that the decoded output size is representable by one byte vector.
+result<void> decompress_payload_exact_to_sink(compression_method method,
+                                              const host_file_observation& source,
+                                              observed_range stored_range,
                                               std::uint64_t expected_size,
-                                              libbsa::payload_sink& sink, std::size_t chunk_size,
-                                              std::string_view description);
+                                              libbsa::payload_sink& sink,
+                                              std::size_t chunk_size = host_file_chunk_size);
 
 }  // namespace libbsa::detail

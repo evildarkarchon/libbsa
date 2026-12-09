@@ -8,6 +8,7 @@
 #include <detail/writer_publish.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <filesystem>
@@ -121,7 +122,7 @@ libbsa::detail::stored_payload make_snapshot_payload(
     write_binary_file(source_path, body);
     auto resolved = libbsa::detail::resolve_host_file_path(source_path.string());
     REQUIRE(resolved.has_value());
-    auto opened = libbsa::detail::stable_host_file_session::open(resolved.value(), source_context);
+    auto opened = libbsa::detail::host_file_observation::open(resolved.value(), source_context);
     REQUIRE(opened.has_value());
     auto snapshotted = libbsa::detail::stored_payload::from_workspace_snapshot(
         std::vector<std::byte>{prefix.begin(), prefix.end()}, std::move(opened).value(), workspace,
@@ -187,12 +188,15 @@ TEST_CASE("Stored Payload snapshots one stable source observation with prefix id
     write_binary_file(source_path, body);
     auto resolved = libbsa::detail::resolve_host_file_path(source_path.string());
     REQUIRE(resolved.has_value());
-    auto opened = libbsa::detail::stable_host_file_session::open(resolved.value(), source_context);
+    auto opened = libbsa::detail::host_file_observation::open(resolved.value(), source_context);
     REQUIRE(opened.has_value());
 
-    // Snapshot creation must rewind because format preparation may already have
-    // probed a prefix through this same coherent source observation.
-    REQUIRE(opened.value().read_prefix(4U).has_value());
+    // Snapshot creation must read from offset 0 even after format preparation
+    // probes a prefix through this same stateless Host File Observation.
+    std::array<std::byte, 4U> probe{};
+    auto probed = opened.value().read_prefix_into(probe);
+    REQUIRE(probed.has_value());
+    REQUIRE(probed.value() == 4U);
     const auto snapshot_path = workspace.snapshot_path(7U);
     auto snapshotted = libbsa::detail::stored_payload::from_workspace_snapshot(
         prefix, std::move(opened).value(), workspace, 7U, 3U);
@@ -218,7 +222,7 @@ TEST_CASE("Stored Payload snapshots zero-length bodies", "[unit][stored_payload]
     write_binary_file(source_path, {});
     auto resolved = libbsa::detail::resolve_host_file_path(source_path.string());
     REQUIRE(resolved.has_value());
-    auto opened = libbsa::detail::stable_host_file_session::open(resolved.value(), source_context);
+    auto opened = libbsa::detail::host_file_observation::open(resolved.value(), source_context);
     REQUIRE(opened.has_value());
 
     const auto prefix = bytes_from_text("prefix-only");
@@ -491,7 +495,7 @@ TEST_CASE("Stored Payload reports snapshot and comparison allocation limits",
     write_binary_file(source_path, body);
     auto resolved = libbsa::detail::resolve_host_file_path(source_path.string());
     REQUIRE(resolved.has_value());
-    auto opened = libbsa::detail::stable_host_file_session::open(resolved.value(), source_context);
+    auto opened = libbsa::detail::host_file_observation::open(resolved.value(), source_context);
     REQUIRE(opened.has_value());
 
     const auto impossible_chunk = (std::numeric_limits<std::size_t>::max)();
@@ -519,7 +523,7 @@ TEST_CASE("Stored Payload reports snapshot creation failures",
     write_binary_file(source_path, bytes_from_text("body"));
     auto resolved = libbsa::detail::resolve_host_file_path(source_path.string());
     REQUIRE(resolved.has_value());
-    auto opened = libbsa::detail::stable_host_file_session::open(resolved.value(), source_context);
+    auto opened = libbsa::detail::host_file_observation::open(resolved.value(), source_context);
     REQUIRE(opened.has_value());
     REQUIRE(std::filesystem::create_directory(workspace.snapshot_path(90U)));
 

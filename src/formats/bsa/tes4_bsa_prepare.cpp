@@ -11,6 +11,7 @@
 #include "texture/directxtex_analyzer.hpp"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <map>
 #include <optional>
@@ -70,7 +71,7 @@ constexpr detail::host_file_context tes4_prepare_source_context{
     "TES4 BSA writer failed while reading disk source",
     "TES4 BSA disk source changed during finalization", "TES4 BSA disk source"};
 
-/// Resolves a TES4 writer disk source before opening its one stable session.
+/// Resolves a TES4 writer disk source before opening its Host File Observation.
 result<detail::host_file_path> resolve_tes4_source_path(std::string_view host_path) {
     return detail::resolve_host_file_path(host_path);
 }
@@ -174,7 +175,7 @@ std::string join_folder_file(std::string_view folder, std::string_view file_name
 
 /// Prepares one entry from one coherent source observation.
 ///
-/// Disk-backed work opens one stable Windows session for sizing, optional DDS
+/// Disk-backed work opens one Host File Observation for sizing, optional DDS
 /// probing, and either complete compression input or workspace snapshotting.
 result<prepared_entry_result> prepare_one_entry(const tes4_writer_entry& entry,
                                                 const tes4_bsa_profile& profile,
@@ -195,7 +196,7 @@ result<prepared_entry_result> prepare_one_entry(const tes4_writer_entry& entry,
 
     const auto entry_file_flags = profile.file_flag_for_path(entry.archive_path_original);
     std::uint32_t raw_size = 0U;
-    std::optional<detail::stable_host_file_session> disk_source;
+    std::optional<detail::host_file_observation> disk_source;
     if (entry.from_memory) {
         auto memory_size = checked_u32(entry.memory_bytes.size(), "TES4 BSA raw payload size");
         if (!memory_size) {
@@ -213,8 +214,8 @@ result<prepared_entry_result> prepare_one_entry(const tes4_writer_entry& entry,
         if (!source_path) {
             return source_path.error();
         }
-        auto opened = detail::stable_host_file_session::open(source_path.value(),
-                                                             tes4_prepare_source_context);
+        auto opened =
+            detail::host_file_observation::open(source_path.value(), tes4_prepare_source_context);
         if (!opened) {
             return opened.error();
         }
@@ -226,18 +227,16 @@ result<prepared_entry_result> prepare_one_entry(const tes4_writer_entry& entry,
         disk_source.emplace(std::move(opened).value());
 
         if ((entry_file_flags & tes4_bsa_file_flag_textures) != 0U) {
-            auto probe = disk_source->read_prefix(dds_metadata_probe_size);
-            if (!probe) {
-                return probe.error();
+            std::array<std::byte, dds_metadata_probe_size> probe{};
+            auto probe_size = disk_source->read_prefix_into(probe);
+            if (!probe_size) {
+                return probe_size.error();
             }
-            auto texture_format =
-                validate_parseable_dds_texture(probe.value(), entry_file_flags, profile);
+            auto texture_format = validate_parseable_dds_texture(
+                std::span<const std::byte>{probe}.first(probe_size.value()), entry_file_flags,
+                profile);
             if (!texture_format) {
                 return texture_format.error();
-            }
-            auto rewound = disk_source->rewind();
-            if (!rewound) {
-                return rewound.error();
             }
         }
     }
@@ -269,7 +268,7 @@ result<prepared_entry_result> prepare_one_entry(const tes4_writer_entry& entry,
     std::span<const std::byte> raw_payload = entry.memory_bytes;
     std::vector<std::byte> disk_payload;
     if (!entry.from_memory) {
-        auto read = disk_source->read_exact(raw_size);
+        auto read = disk_source->read(detail::whole_file{static_cast<std::uint64_t>(raw_size)});
         if (!read) {
             return read.error();
         }

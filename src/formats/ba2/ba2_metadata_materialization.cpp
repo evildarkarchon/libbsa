@@ -3,21 +3,20 @@
 #include <detail/binary_io.hpp>
 #include <detail/parser_primitives.hpp>
 
+#include <array>
 #include <utility>
 
 namespace libbsa::formats::ba2 {
 namespace {
 
-/// Reads exactly `file_count` length-prefixed names through the stable source.
+/// Reads exactly `file_count` length-prefixed names through the Host File Observation.
 ///
 /// Every failure carries the subtype's wording verbatim. `table_end` receives the
 /// archive-absolute byte after the last encoded name only on success.
-result<std::vector<std::string>> read_filename_table(const ba2_archive_source& source,
-                                                     std::uint64_t file_table_offset,
-                                                     std::uint32_t file_count,
-                                                     const ba2_metadata_wording& wording,
-                                                     std::uint64_t& table_end) {
-    const auto archive_size = source.size();
+result<std::vector<std::string>> read_filename_table(
+    const detail::host_file_observation& observation, std::uint64_t file_table_offset,
+    std::uint32_t file_count, const ba2_metadata_wording& wording, std::uint64_t& table_end) {
+    const auto archive_size = observation.size();
 
     std::vector<std::string> names;
     auto reserved =
@@ -32,12 +31,14 @@ result<std::vector<std::string>> read_filename_table(const ba2_archive_source& s
             return error{error_code::format_error, std::string{wording.filename_length_truncated}};
         }
 
-        auto length_bytes = source.read_exact(cursor, 2U, wording.filename_length_read);
-        if (!length_bytes) {
-            return length_bytes.error();
+        std::array<std::byte, 2U> length_bytes{};
+        auto length_read =
+            observation.read_into(cursor, length_bytes, wording.filename_length_read);
+        if (!length_read) {
+            return length_read.error();
         }
 
-        detail::binary_reader length_reader{length_bytes.value()};
+        detail::binary_reader length_reader{length_bytes};
         const auto length = length_reader.read_u16_le();
         if (!length) {
             return error{error_code::format_error, std::string{wording.filename_length_truncated}};
@@ -46,13 +47,14 @@ result<std::vector<std::string>> read_filename_table(const ba2_archive_source& s
         if (!detail::span_fits_u64(cursor, length.value(), archive_size)) {
             return error{error_code::format_error, std::string{wording.filename_bytes_truncated}};
         }
+        if (length.value() == 0U) {
+            return error{error_code::format_error, std::string{wording.empty_filename}};
+        }
 
-        auto name_bytes = source.read_exact(cursor, length.value(), wording.filename_bytes_read);
+        auto name_bytes = observation.read(
+            detail::observed_range{cursor, length.value(), wording.filename_bytes_read});
         if (!name_bytes) {
             return name_bytes.error();
-        }
-        if (name_bytes.value().empty()) {
-            return error{error_code::format_error, std::string{wording.empty_filename}};
         }
         auto name =
             detail::archive_string_from_bytes(name_bytes.value(), wording.filename_bytes_read);
@@ -71,17 +73,17 @@ result<std::vector<std::string>> read_filename_table(const ba2_archive_source& s
 }  // namespace
 
 result<ba2_metadata_materialization> ba2_metadata_materialization::create(
-    const ba2_archive_source& source, const ba2_archive_header& header, std::uint64_t records_end,
-    const ba2_metadata_wording& wording) {
+    const detail::host_file_observation& observation, const ba2_archive_header& header,
+    std::uint64_t records_end, const ba2_metadata_wording& wording) {
     std::uint64_t table_end = 0U;
-    auto names = read_filename_table(source, header.filename_table_offset(), header.file_count(),
-                                     wording, table_end);
+    auto names = read_filename_table(observation, header.filename_table_offset(),
+                                     header.file_count(), wording, table_end);
     if (!names) {
         return names.error();
     }
     return ba2_metadata_materialization{
         header.profile().subtype(),
-        source.size(),
+        observation.size(),
         records_end,
         filename_table_extent{header.filename_table_offset(), table_end},
         std::move(names).value(),

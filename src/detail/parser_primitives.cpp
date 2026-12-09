@@ -1,7 +1,5 @@
 #include <detail/parser_primitives.hpp>
 
-#include <detail/byte_vector.hpp>
-
 #include <algorithm>
 #include <limits>
 #include <new>
@@ -60,39 +58,6 @@ bool spans_overlap_u64(std::uint64_t first_start, std::uint64_t first_length,
     const auto first_end = first_start > max - first_length ? max : first_start + first_length;
     const auto second_end = second_start > max - second_length ? max : second_start + second_length;
     return first_start < second_end && second_start < first_end;
-}
-
-result<std::vector<std::byte>> read_file_bytes_at(std::ifstream& input, std::uint64_t offset,
-                                                  std::size_t count, std::string_view description) {
-    if (offset > static_cast<std::uint64_t>(std::numeric_limits<std::streamoff>::max())) {
-        return error{error_code::format_error,
-                     std::string{description} + " offset exceeds stream limits"};
-    }
-    if (count > static_cast<std::size_t>(std::numeric_limits<std::streamsize>::max())) {
-        return error{error_code::format_error,
-                     std::string{description} + " size exceeds stream limits"};
-    }
-
-    auto bytes = make_byte_vector(count, description);
-    if (!bytes) {
-        return bytes.error();
-    }
-    input.clear();
-    input.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
-    if (!input) {
-        return error{error_code::io_error,
-                     std::string{"failed to seek while reading "} + std::string{description}};
-    }
-    input.read(reinterpret_cast<char*>(bytes.value().data()),
-               static_cast<std::streamsize>(bytes.value().size()));
-    if (input.bad()) {
-        return error{error_code::io_error,
-                     std::string{"failed while reading "} + std::string{description}};
-    }
-    if (static_cast<std::size_t>(input.gcount()) != bytes.value().size()) {
-        return error{error_code::format_error, std::string{description} + " is truncated"};
-    }
-    return std::move(bytes).value();
 }
 
 result<std::string> archive_string_from_bytes(std::span<const std::byte> bytes,
