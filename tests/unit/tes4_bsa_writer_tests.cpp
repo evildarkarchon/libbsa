@@ -170,6 +170,27 @@ std::vector<std::string> sort_names_by_tes4_hash(std::vector<std::string> names)
     return names;
 }
 
+/// Computes the legacy (v103/v104) single-folder TES4 BSA payload base offset
+/// directly from independent wire-format geometry literals: 36-byte header,
+/// 16-byte folder record, bzstring folder name (length prefix + name +
+/// terminator), one 16-byte file record per entry, and null-terminated file
+/// names.
+std::uint64_t expected_legacy_single_folder_payload_base_offset(
+    std::string_view folder_name, const std::vector<std::string>& file_names) {
+    constexpr std::size_t header_size = 36U;
+    constexpr std::size_t folder_record_size = 16U;
+    constexpr std::size_t file_record_size = 16U;
+
+    const std::size_t folder_block_size =
+        folder_name.size() + 2U + (file_names.size() * file_record_size);
+    std::size_t total_file_name_length = 0U;
+    for (const auto& file_name : file_names) {
+        total_file_name_length += file_name.size() + 1U;
+    }
+    return static_cast<std::uint64_t>(header_size + folder_record_size + folder_block_size +
+                                      total_file_name_length);
+}
+
 class collecting_sink final : public libbsa::payload_sink {
    public:
     libbsa::result<std::size_t> write(std::span<const std::byte> bytes) override {
@@ -1464,23 +1485,12 @@ TEST_CASE(
 
 TEST_CASE("TES4 BSA writer places payloads after header, records, folder blocks, and file names",
           "[unit][tes4_bsa_writer][physical-layout][payload_placement]") {
-    constexpr std::size_t header_size = 36U;
-    constexpr std::size_t folder_record_size = 16U;
-    constexpr std::size_t file_record_size = 16U;
-
     const auto payload = bytes_from_text("shared");
     const auto ordered_names = sort_names_by_tes4_hash({"A.nif", "B.nif"});
     const auto first_path = "Meshes/" + ordered_names[0];
     const auto second_path = "Meshes/" + ordered_names[1];
-
-    // One "Meshes" folder block: bzstring folder name (length prefix + name +
-    // terminator) followed by one 16-byte file record per entry.
-    const std::size_t folder_block_size =
-        std::string_view{"Meshes"}.size() + 2U + (2U * file_record_size);
-    const std::size_t total_file_name_length =
-        (ordered_names[0].size() + 1U) + (ordered_names[1].size() + 1U);
-    const auto expected_base_offset = static_cast<std::uint64_t>(
-        header_size + folder_record_size + folder_block_size + total_file_name_length);
+    const auto expected_base_offset =
+        expected_legacy_single_folder_payload_base_offset("Meshes", ordered_names);
 
     SECTION("deduplicate_payloads disabled advances sequentially from exact base offset") {
         libbsa::tes4_bsa_writer_options options;
@@ -1544,24 +1554,14 @@ TEST_CASE("TES4 BSA writer places payloads after header, records, folder blocks,
 
 TEST_CASE("TES4 BSA writer preserves first-occurrence shared placement across hash-sorted entries",
           "[unit][tes4_bsa_writer][physical-layout][dedupe]") {
-    constexpr std::size_t header_size = 36U;
-    constexpr std::size_t folder_record_size = 16U;
-    constexpr std::size_t file_record_size = 16U;
-
     const auto shared = bytes_from_text("shared");
     const auto unique = bytes_from_text("different");
     const auto ordered_names = sort_names_by_tes4_hash({"A.nif", "B.nif", "C.nif"});
     const auto first_path = "Meshes/" + ordered_names[0];
     const auto second_path = "Meshes/" + ordered_names[1];
     const auto third_path = "Meshes/" + ordered_names[2];
-
-    const std::size_t folder_block_size =
-        std::string_view{"Meshes"}.size() + 2U + (3U * file_record_size);
-    const std::size_t total_file_name_length = (ordered_names[0].size() + 1U) +
-                                               (ordered_names[1].size() + 1U) +
-                                               (ordered_names[2].size() + 1U);
-    const auto expected_base_offset = static_cast<std::uint64_t>(
-        header_size + folder_record_size + folder_block_size + total_file_name_length);
+    const auto expected_base_offset =
+        expected_legacy_single_folder_payload_base_offset("Meshes", ordered_names);
 
     libbsa::tes4_bsa_writer_options options;
     options.compression_policy = libbsa::archive_compression_policy::all_raw;
@@ -1679,31 +1679,22 @@ TEST_CASE("TES4 BSA writer emits profile-selected header, flags, folder record b
 
 TEST_CASE("TES4 BSA writer applies the zero-length Payload Placement cursor matrix",
           "[unit][tes4_bsa_writer][physical-layout][payload_placement]") {
-    constexpr std::size_t header_size = 36U;
-    constexpr std::size_t folder_record_size = 16U;
-    constexpr std::size_t file_record_size = 16U;
-
     const auto non_empty = bytes_from_text("payload");
     const std::vector<std::byte> empty{};
 
-    SECTION("mixed {empty, non-empty, empty} without sharing follows cursor without advancing") {
+    auto check_mixed_matrix_case = [&](bool deduplicate_payloads, std::string archive_name,
+                                       std::uint64_t expected_trailing_delta) {
         const auto ordered_names =
             sort_names_by_tes4_hash({"EmptyA.nif", "Middle.nif", "EmptyB.nif"});
         const auto leading_path = "Meshes/" + ordered_names[0];
         const auto middle_path = "Meshes/" + ordered_names[1];
         const auto trailing_path = "Meshes/" + ordered_names[2];
-
-        const std::size_t folder_block_size =
-            std::string_view{"Meshes"}.size() + 2U + (3U * file_record_size);
-        const std::size_t total_file_name_length = (ordered_names[0].size() + 1U) +
-                                                   (ordered_names[1].size() + 1U) +
-                                                   (ordered_names[2].size() + 1U);
-        const auto expected_base_offset = static_cast<std::uint64_t>(
-            header_size + folder_record_size + folder_block_size + total_file_name_length);
+        const auto expected_base_offset =
+            expected_legacy_single_folder_payload_base_offset("Meshes", ordered_names);
 
         libbsa::tes4_bsa_writer_options options;
         options.compression_policy = libbsa::archive_compression_policy::all_raw;
-        options.deduplicate_payloads = false;
+        options.deduplicate_payloads = deduplicate_payloads;
         options.overwrite_existing = true;
         libbsa::tes4_bsa_writer writer{libbsa::tes4_bsa_target::fallout3, options};
 
@@ -1711,7 +1702,7 @@ TEST_CASE("TES4 BSA writer applies the zero-length Payload Placement cursor matr
         REQUIRE(writer.add_bytes(middle_path, non_empty).has_value());
         REQUIRE(writer.add_bytes(trailing_path, empty).has_value());
 
-        const auto archive = output_path("wire-layout-zero-mixed-no-dedupe.bsa");
+        const auto archive = output_path(std::move(archive_name));
         REQUIRE(writer.write_to(archive.string()).has_value());
 
         const auto bytes = read_binary_file(archive);
@@ -1727,142 +1718,63 @@ TEST_CASE("TES4 BSA writer applies the zero-length Payload Placement cursor matr
         CHECK(trailing.stored_size == 0U);
         CHECK(leading.payload_offset == expected_base_offset);
         CHECK(middle.payload_offset == expected_base_offset);
-        CHECK(trailing.payload_offset == expected_base_offset + non_empty.size());
+        CHECK(trailing.payload_offset == expected_base_offset + expected_trailing_delta);
         CHECK(bytes.size() == expected_base_offset + non_empty.size());
 
         require_extracted_bytes(opened.value(), leading_path, empty);
         require_extracted_bytes(opened.value(), middle_path, non_empty);
         require_extracted_bytes(opened.value(), trailing_path, empty);
+    };
+
+    auto check_empty_only_matrix_case = [&](bool deduplicate_payloads, std::string archive_name) {
+        const auto ordered_names = sort_names_by_tes4_hash({"EmptyA.nif", "EmptyB.nif"});
+        const auto first_path = "Meshes/" + ordered_names[0];
+        const auto second_path = "Meshes/" + ordered_names[1];
+        const auto expected_base_offset =
+            expected_legacy_single_folder_payload_base_offset("Meshes", ordered_names);
+
+        libbsa::tes4_bsa_writer_options options;
+        options.compression_policy = libbsa::archive_compression_policy::all_raw;
+        options.deduplicate_payloads = deduplicate_payloads;
+        options.overwrite_existing = true;
+        libbsa::tes4_bsa_writer writer{libbsa::tes4_bsa_target::fallout3, options};
+
+        REQUIRE(writer.add_bytes(first_path, empty).has_value());
+        REQUIRE(writer.add_bytes(second_path, empty).has_value());
+
+        const auto archive = output_path(std::move(archive_name));
+        REQUIRE(writer.write_to(archive.string()).has_value());
+
+        const auto bytes = read_binary_file(archive);
+        auto opened = libbsa::archive_reader::open(archive.string());
+        REQUIRE(opened.has_value());
+
+        const auto first = require_entry(opened.value(), first_path);
+        const auto second = require_entry(opened.value(), second_path);
+
+        CHECK(first.stored_size == 0U);
+        CHECK(second.stored_size == 0U);
+        CHECK(first.payload_offset == expected_base_offset);
+        CHECK(second.payload_offset == expected_base_offset);
+        CHECK(bytes.size() == expected_base_offset);
+
+        require_extracted_bytes(opened.value(), first_path, empty);
+        require_extracted_bytes(opened.value(), second_path, empty);
+    };
+
+    SECTION("mixed {empty, non-empty, empty} without sharing follows cursor without advancing") {
+        check_mixed_matrix_case(false, "wire-layout-zero-mixed-unshared.bsa", non_empty.size());
     }
 
     SECTION("mixed {empty, non-empty, empty} with sharing lets sharing outrank the cursor") {
-        const auto ordered_names =
-            sort_names_by_tes4_hash({"EmptyA.nif", "Middle.nif", "EmptyB.nif"});
-        const auto leading_path = "Meshes/" + ordered_names[0];
-        const auto middle_path = "Meshes/" + ordered_names[1];
-        const auto trailing_path = "Meshes/" + ordered_names[2];
-
-        const std::size_t folder_block_size =
-            std::string_view{"Meshes"}.size() + 2U + (3U * file_record_size);
-        const std::size_t total_file_name_length = (ordered_names[0].size() + 1U) +
-                                                   (ordered_names[1].size() + 1U) +
-                                                   (ordered_names[2].size() + 1U);
-        const auto expected_base_offset = static_cast<std::uint64_t>(
-            header_size + folder_record_size + folder_block_size + total_file_name_length);
-
-        libbsa::tes4_bsa_writer_options options;
-        options.compression_policy = libbsa::archive_compression_policy::all_raw;
-        options.deduplicate_payloads = true;
-        options.overwrite_existing = true;
-        libbsa::tes4_bsa_writer writer{libbsa::tes4_bsa_target::fallout3, options};
-
-        REQUIRE(writer.add_bytes(leading_path, empty).has_value());
-        REQUIRE(writer.add_bytes(middle_path, non_empty).has_value());
-        REQUIRE(writer.add_bytes(trailing_path, empty).has_value());
-
-        const auto archive = output_path("wire-layout-zero-mixed-dedupe.bsa");
-        REQUIRE(writer.write_to(archive.string()).has_value());
-
-        const auto bytes = read_binary_file(archive);
-        auto opened = libbsa::archive_reader::open(archive.string());
-        REQUIRE(opened.has_value());
-
-        const auto leading = require_entry(opened.value(), leading_path);
-        const auto middle = require_entry(opened.value(), middle_path);
-        const auto trailing = require_entry(opened.value(), trailing_path);
-
-        CHECK(leading.stored_size == 0U);
-        CHECK(middle.stored_size == non_empty.size());
-        CHECK(trailing.stored_size == 0U);
-        CHECK(leading.payload_offset == expected_base_offset);
-        CHECK(middle.payload_offset == expected_base_offset);
-        CHECK(trailing.payload_offset == expected_base_offset);
-        CHECK(bytes.size() == expected_base_offset + non_empty.size());
-
-        require_extracted_bytes(opened.value(), leading_path, empty);
-        require_extracted_bytes(opened.value(), middle_path, non_empty);
-        require_extracted_bytes(opened.value(), trailing_path, empty);
+        check_mixed_matrix_case(true, "wire-layout-zero-mixed-shared.bsa", 0U);
     }
 
     SECTION("empty-only {empty, empty} without sharing keeps both at base offset (EOF)") {
-        const auto ordered_names = sort_names_by_tes4_hash({"EmptyA.nif", "EmptyB.nif"});
-        const auto first_path = "Meshes/" + ordered_names[0];
-        const auto second_path = "Meshes/" + ordered_names[1];
-
-        const std::size_t folder_block_size =
-            std::string_view{"Meshes"}.size() + 2U + (2U * file_record_size);
-        const std::size_t total_file_name_length =
-            (ordered_names[0].size() + 1U) + (ordered_names[1].size() + 1U);
-        const auto expected_base_offset = static_cast<std::uint64_t>(
-            header_size + folder_record_size + folder_block_size + total_file_name_length);
-
-        libbsa::tes4_bsa_writer_options options;
-        options.compression_policy = libbsa::archive_compression_policy::all_raw;
-        options.deduplicate_payloads = false;
-        options.overwrite_existing = true;
-        libbsa::tes4_bsa_writer writer{libbsa::tes4_bsa_target::fallout3, options};
-
-        REQUIRE(writer.add_bytes(first_path, empty).has_value());
-        REQUIRE(writer.add_bytes(second_path, empty).has_value());
-
-        const auto archive = output_path("wire-layout-zero-only-no-dedupe.bsa");
-        REQUIRE(writer.write_to(archive.string()).has_value());
-
-        const auto bytes = read_binary_file(archive);
-        auto opened = libbsa::archive_reader::open(archive.string());
-        REQUIRE(opened.has_value());
-
-        const auto first = require_entry(opened.value(), first_path);
-        const auto second = require_entry(opened.value(), second_path);
-
-        CHECK(first.stored_size == 0U);
-        CHECK(second.stored_size == 0U);
-        CHECK(first.payload_offset == expected_base_offset);
-        CHECK(second.payload_offset == expected_base_offset);
-        CHECK(bytes.size() == expected_base_offset);
-
-        require_extracted_bytes(opened.value(), first_path, empty);
-        require_extracted_bytes(opened.value(), second_path, empty);
+        check_empty_only_matrix_case(false, "wire-layout-zero-only-unshared.bsa");
     }
 
     SECTION("empty-only {empty, empty} with sharing keeps both at base offset (EOF)") {
-        const auto ordered_names = sort_names_by_tes4_hash({"EmptyA.nif", "EmptyB.nif"});
-        const auto first_path = "Meshes/" + ordered_names[0];
-        const auto second_path = "Meshes/" + ordered_names[1];
-
-        const std::size_t folder_block_size =
-            std::string_view{"Meshes"}.size() + 2U + (2U * file_record_size);
-        const std::size_t total_file_name_length =
-            (ordered_names[0].size() + 1U) + (ordered_names[1].size() + 1U);
-        const auto expected_base_offset = static_cast<std::uint64_t>(
-            header_size + folder_record_size + folder_block_size + total_file_name_length);
-
-        libbsa::tes4_bsa_writer_options options;
-        options.compression_policy = libbsa::archive_compression_policy::all_raw;
-        options.deduplicate_payloads = true;
-        options.overwrite_existing = true;
-        libbsa::tes4_bsa_writer writer{libbsa::tes4_bsa_target::fallout3, options};
-
-        REQUIRE(writer.add_bytes(first_path, empty).has_value());
-        REQUIRE(writer.add_bytes(second_path, empty).has_value());
-
-        const auto archive = output_path("wire-layout-zero-only-dedupe.bsa");
-        REQUIRE(writer.write_to(archive.string()).has_value());
-
-        const auto bytes = read_binary_file(archive);
-        auto opened = libbsa::archive_reader::open(archive.string());
-        REQUIRE(opened.has_value());
-
-        const auto first = require_entry(opened.value(), first_path);
-        const auto second = require_entry(opened.value(), second_path);
-
-        CHECK(first.stored_size == 0U);
-        CHECK(second.stored_size == 0U);
-        CHECK(first.payload_offset == expected_base_offset);
-        CHECK(second.payload_offset == expected_base_offset);
-        CHECK(bytes.size() == expected_base_offset);
-
-        require_extracted_bytes(opened.value(), first_path, empty);
-        require_extracted_bytes(opened.value(), second_path, empty);
+        check_empty_only_matrix_case(true, "wire-layout-zero-only-shared.bsa");
     }
 }

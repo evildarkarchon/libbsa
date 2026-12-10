@@ -31,6 +31,7 @@
 #include <string_view>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace libbsa {
@@ -62,12 +63,14 @@ constexpr detail::host_file_context tes4_source_context{
     "TES4 BSA writer failed while reading disk source",
     "TES4 BSA disk source changed during finalization", "TES4 BSA disk source"};
 
+using staged_source = std::variant<std::string, std::vector<std::byte>>;
+
 struct staged_entry {
     std::string archive_path_original;
     std::string archive_path_canonical;
-    std::string host_path;
-    std::vector<std::byte> memory_bytes;
-    bool from_memory{false};
+    // UTF-8 host path (resolved only after Finalization Workspace reservation)
+    // or caller-copied in-memory payload bytes.
+    staged_source source;
     entry_compression_policy compression{entry_compression_policy::inherit};
 };
 
@@ -296,22 +299,24 @@ result<worker_entry_result> prepare_one_entry(const staged_entry& entry,
     }
 
     const auto entry_file_flags = profile.file_flag_for_path(entry.archive_path_original);
+    const auto* memory_bytes = std::get_if<std::vector<std::byte>>(&entry.source);
     std::uint32_t raw_size = 0U;
     std::optional<detail::host_file_observation> disk_source;
-    if (entry.from_memory) {
-        auto memory_size = checked_u32(entry.memory_bytes.size(), "TES4 BSA raw payload size");
+    if (memory_bytes != nullptr) {
+        auto memory_size = checked_u32(memory_bytes->size(), "TES4 BSA raw payload size");
         if (!memory_size) {
             return memory_size.error();
         }
         raw_size = memory_size.value();
 
         auto texture_format =
-            validate_parseable_dds_texture(entry.memory_bytes, entry_file_flags, profile);
+            validate_parseable_dds_texture(*memory_bytes, entry_file_flags, profile);
         if (!texture_format) {
             return texture_format.error();
         }
     } else {
-        auto source_path = detail::resolve_host_file_path(entry.host_path);
+        const auto& host_path = std::get<std::string>(entry.source);
+        auto source_path = detail::resolve_host_file_path(host_path);
         if (!source_path) {
             return source_path.error();
         }
@@ -348,7 +353,7 @@ result<worker_entry_result> prepare_one_entry(const staged_entry& entry,
     const auto file_hash = file_hash_for(file_name);
     const auto embedded_name = join_folder_file(folder, file_name);
 
-    if (!entry.from_memory && !effective_compressed) {
+    if (memory_bytes == nullptr && !effective_compressed) {
         auto prefix = make_embedded_name_prefix(emit_embedded_names, embedded_name);
         if (!prefix) {
             return prefix.error();
@@ -365,9 +370,11 @@ result<worker_entry_result> prepare_one_entry(const staged_entry& entry,
             entry_file_flags};
     }
 
-    std::span<const std::byte> raw_payload = entry.memory_bytes;
+    std::span<const std::byte> raw_payload;
     std::vector<std::byte> disk_payload;
-    if (!entry.from_memory) {
+    if (memory_bytes != nullptr) {
+        raw_payload = *memory_bytes;
+    } else {
         auto read = disk_source->read(detail::whole_file{static_cast<std::uint64_t>(raw_size)});
         if (!read) {
             return read.error();
@@ -776,8 +783,7 @@ result<void> tes4_bsa_writer::add_file(std::string_view archive_path, std::strin
         return entry.error();
     }
 
-    entry.value().host_path = std::string{host_path};
-    entry.value().from_memory = false;
+    entry.value().source.emplace<std::string>(host_path);
     state_->entries.push_back(std::move(entry.value()));
     return {};
 }
@@ -790,8 +796,7 @@ result<void> tes4_bsa_writer::add_bytes(std::string_view archive_path,
         return entry.error();
     }
 
-    entry.value().memory_bytes.assign(bytes.begin(), bytes.end());
-    entry.value().from_memory = true;
+    entry.value().source.emplace<std::vector<std::byte>>(bytes.begin(), bytes.end());
     state_->entries.push_back(std::move(entry.value()));
     return {};
 }
