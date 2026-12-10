@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "support/byte_vector_test_helpers.hpp"
+
 #include <libbsa/archive.hpp>
 
 #include <detail/host_file.hpp>
@@ -12,7 +14,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -27,42 +28,26 @@ constexpr libbsa::detail::host_file_context payload_codec_host_context{
     "payload codec test failed to read payload", "payload codec test payload changed",
     "payload codec test payload"};
 
-std::vector<std::byte> payload_codec_vector() {
-    constexpr std::string_view text = "libbsa explicit payload codec vector";
+std::vector<std::byte> repeat_bytes(std::string_view text, int repeat_count) {
     std::vector<std::byte> bytes;
-    for (int repeat = 0; repeat < 4; ++repeat) {
+    if (repeat_count > 0) {
+        bytes.reserve(text.size() * static_cast<std::size_t>(repeat_count));
+    }
+    for (int repeat = 0; repeat < repeat_count; ++repeat) {
         std::transform(text.begin(), text.end(), std::back_inserter(bytes),
                        [](char value) { return static_cast<std::byte>(value); });
     }
     return bytes;
 }
 
-std::vector<std::byte> zlib_vector() {
-    constexpr std::string_view text = "libbsa zlib vector";
-    std::vector<std::byte> bytes;
-    for (int repeat = 0; repeat < 4; ++repeat) {
-        std::transform(text.begin(), text.end(), std::back_inserter(bytes),
-                       [](char value) { return static_cast<std::byte>(value); });
-    }
-    return bytes;
+std::vector<std::byte> payload_codec_vector() {
+    return repeat_bytes("libbsa explicit payload codec vector", 4);
 }
+
+std::vector<std::byte> zlib_vector() { return repeat_bytes("libbsa zlib vector", 4); }
 
 std::vector<std::byte> lz4_vector() {
-    constexpr std::string_view text = "libbsa lz4 frame and raw block vector";
-    std::vector<std::byte> bytes;
-    for (int repeat = 0; repeat < 8; ++repeat) {
-        std::transform(text.begin(), text.end(), std::back_inserter(bytes),
-                       [](char value) { return static_cast<std::byte>(value); });
-    }
-    return bytes;
-}
-
-std::size_t impossible_byte_vector_size() {
-    const auto max_size = std::vector<std::byte>{}.max_size();
-    if (max_size == (std::numeric_limits<std::size_t>::max)()) {
-        SKIP("byte vector max_size cannot be overflowed on this standard library");
-    }
-    return max_size + 1U;
+    return repeat_bytes("libbsa lz4 frame and raw block vector", 8);
 }
 
 /// Reproduces the `Fallout - Misc.bsa` entry the reference tolerates: a
@@ -473,7 +458,7 @@ TEST_CASE("payload_codec zlib rejects an empty payload when bytes are expected",
 TEST_CASE("payload_codec zlib translates impossible output allocations",
           "[unit][malformed][compression][zlib][allocation]") {
     auto decompressed = libbsa::detail::decompress_payload_exact(
-        libbsa::detail::compression_method::zlib, {}, impossible_byte_vector_size());
+        libbsa::detail::compression_method::zlib, {}, libbsa::tests::impossible_byte_vector_size());
     REQUIRE_FALSE(decompressed);
     REQUIRE(decompressed.error().code == libbsa::error_code::format_error);
 }
@@ -797,7 +782,7 @@ TEST_CASE("payload_codec lz4 rejects cross-format and exact-size mismatches",
 
 TEST_CASE("payload_codec lz4 translates impossible output allocations",
           "[unit][malformed][compression][lz4][allocation]") {
-    const auto impossible_size = impossible_byte_vector_size();
+    const auto impossible_size = libbsa::tests::impossible_byte_vector_size();
 
     auto frame = libbsa::detail::decompress_payload_exact(
         libbsa::detail::compression_method::lz4_frame, {}, impossible_size);

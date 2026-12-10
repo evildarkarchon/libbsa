@@ -219,6 +219,16 @@ libbsa::error frame_error() {
             "LZ4 frame payload could not be decoded to the expected size"};
 }
 
+result<frame_context_ptr> create_decompression_context() {
+    LZ4F_dctx* raw_context = nullptr;
+    const auto create_status = LZ4F_createDecompressionContext(&raw_context, LZ4F_VERSION);
+    if (LZ4F_isError(create_status)) {
+        return libbsa::error{libbsa::error_code::io_error,
+                             "failed to create LZ4 frame decompressor"};
+    }
+    return frame_context_ptr{raw_context};
+}
+
 /// Compresses bytes as an LZ4 frame payload for Skyrim SE/AE-style archives.
 result<std::vector<std::byte>> compress(std::span<const std::byte> input) {
     const auto bound = LZ4F_compressFrameBound(input.size(), nullptr);
@@ -242,13 +252,11 @@ result<std::vector<std::byte>> compress(std::span<const std::byte> input) {
 /// Decompresses an LZ4 frame and requires exactly `expected_size` output bytes.
 result<std::vector<std::byte>> decompress_exact(std::span<const std::byte> compressed,
                                                 std::size_t expected_size) {
-    LZ4F_dctx* raw_context = nullptr;
-    const auto create_status = LZ4F_createDecompressionContext(&raw_context, LZ4F_VERSION);
-    if (LZ4F_isError(create_status)) {
-        return libbsa::error{libbsa::error_code::io_error,
-                             "failed to create LZ4 frame decompressor"};
+    auto context_result = create_decompression_context();
+    if (!context_result) {
+        return context_result.error();
     }
-    frame_context_ptr context{raw_context};
+    auto context = std::move(context_result).value();
 
     auto output = make_byte_vector(expected_size, "LZ4 frame output");
     if (!output) {
@@ -289,13 +297,11 @@ result<std::vector<std::byte>> decompress_exact(std::span<const std::byte> compr
 result<void> decompress_exact_to_sink(const host_file_observation& source,
                                       observed_range stored_range, std::uint64_t expected_size,
                                       libbsa::payload_sink& sink, std::size_t chunk_size) {
-    LZ4F_dctx* raw_context = nullptr;
-    const auto create_status = LZ4F_createDecompressionContext(&raw_context, LZ4F_VERSION);
-    if (LZ4F_isError(create_status)) {
-        return libbsa::error{libbsa::error_code::io_error,
-                             "failed to create LZ4 frame decompressor"};
+    auto context_result = create_decompression_context();
+    if (!context_result) {
+        return context_result.error();
     }
-    frame_context_ptr context{raw_context};
+    auto context = std::move(context_result).value();
 
     const auto description = stored_range.description;
     auto output_buffer_result =
@@ -309,6 +315,46 @@ result<void> decompress_exact_to_sink(const host_file_observation& source,
     bool fed_any_bytes = false;
     bool frame_finished = false;
 
+    struct decode_step {
+        std::size_t status = 0U;
+        std::size_t consumed = 0U;
+    };
+
+    auto decompress_step = [&](const std::byte* source_ptr,
+                               std::size_t available_source) -> result<decode_step> {
+        const auto remaining_output = expected_size - decoded_total;
+        // Even when remaining_output reaches 0, LZ4F_decompress must keep
+        // running with output_capacity == 0 so it can consume and verify
+        // the trailing frame endmark and optional content checksum.
+        const auto output_capacity = static_cast<std::size_t>(
+            std::min<std::uint64_t>(remaining_output, output_buffer.size()));
+        std::size_t source_size = available_source;
+        std::size_t output_size = output_capacity;
+        const auto status = LZ4F_decompress(context.get(), output_buffer.data(), &output_size,
+                                            source_ptr, &source_size, nullptr);
+        if (LZ4F_isError(status)) {
+            return frame_error();
+        }
+        if (source_size > available_source) {
+            return frame_error();
+        }
+        if (source_size == 0U && output_size == 0U && status != 0U) {
+            return frame_error();
+        }
+        if (output_size > output_capacity || output_size > expected_size - decoded_total) {
+            return frame_error();
+        }
+        if (output_size != 0U) {
+            auto written = write_payload_exact(
+                sink, std::span<const std::byte>{output_buffer.data(), output_size}, description);
+            if (!written) {
+                return written.error();
+            }
+            decoded_total += output_size;
+        }
+        return decode_step{status, source_size};
+    };
+
     auto consume = [&](std::span<const std::byte> chunk) -> result<void> {
         if (chunk.empty()) {
             return {};
@@ -320,42 +366,13 @@ result<void> decompress_exact_to_sink(const host_file_observation& source,
 
         std::size_t source_offset = 0U;
         while (source_offset < chunk.size()) {
-            const auto remaining_output = expected_size - decoded_total;
-            // Even when remaining_output reaches 0, LZ4F_decompress must keep
-            // running with output_capacity == 0 so it can consume and verify
-            // the trailing frame endmark and optional content checksum.
-            const auto output_capacity = static_cast<std::size_t>(
-                std::min<std::uint64_t>(remaining_output, output_buffer.size()));
-            std::size_t source_size = chunk.size() - source_offset;
-            std::size_t output_size = output_capacity;
-            const auto status =
-                LZ4F_decompress(context.get(), output_buffer.data(), &output_size,
-                                chunk.data() + source_offset, &source_size, nullptr);
-            if (LZ4F_isError(status)) {
-                return frame_error();
-            }
-            if (source_size > chunk.size() - source_offset) {
-                return frame_error();
-            }
-            if (source_size == 0U && output_size == 0U && status != 0U) {
-                return frame_error();
-            }
-            if (output_size > output_capacity || output_size > expected_size - decoded_total) {
-                return frame_error();
+            auto step = decompress_step(chunk.data() + source_offset, chunk.size() - source_offset);
+            if (!step) {
+                return step.error();
             }
 
-            source_offset += source_size;
-            if (output_size != 0U) {
-                auto written = write_payload_exact(
-                    sink, std::span<const std::byte>{output_buffer.data(), output_size},
-                    description);
-                if (!written) {
-                    return written.error();
-                }
-                decoded_total += output_size;
-            }
-
-            if (status == 0U) {
+            source_offset += step.value().consumed;
+            if (step.value().status == 0U) {
                 if (decoded_total != expected_size || source_offset != chunk.size()) {
                     return frame_error();
                 }
@@ -377,34 +394,14 @@ result<void> decompress_exact_to_sink(const host_file_observation& source,
     // Drain any buffered decoded bytes if the final compressed chunk consumed
     // all source bytes before LZ4F flushed its internal output buffer.
     while (!frame_finished) {
-        const auto remaining_output = expected_size - decoded_total;
-        const auto output_capacity = static_cast<std::size_t>(
-            std::min<std::uint64_t>(remaining_output, output_buffer.size()));
         std::byte empty_source{};
-        std::size_t source_size = 0U;
-        std::size_t output_size = output_capacity;
-        const auto status = LZ4F_decompress(context.get(), output_buffer.data(), &output_size,
-                                            &empty_source, &source_size, nullptr);
-        if (LZ4F_isError(status)) {
-            return frame_error();
+        auto step = decompress_step(&empty_source, 0U);
+        if (!step) {
+            return step.error();
         }
-        if (output_size > output_capacity || output_size > expected_size - decoded_total) {
-            return frame_error();
-        }
-        if (output_size != 0U) {
-            auto written = write_payload_exact(
-                sink, std::span<const std::byte>{output_buffer.data(), output_size}, description);
-            if (!written) {
-                return written.error();
-            }
-            decoded_total += output_size;
-        }
-        if (status == 0U) {
+        if (step.value().status == 0U) {
             frame_finished = true;
             break;
-        }
-        if (output_size == 0U) {
-            return frame_error();
         }
     }
 

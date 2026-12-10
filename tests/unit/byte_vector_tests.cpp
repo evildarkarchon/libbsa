@@ -1,27 +1,16 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "support/byte_vector_test_helpers.hpp"
+
 #include <detail/byte_vector.hpp>
 
 #include <cstddef>
-#include <limits>
 #include <span>
 #include <vector>
 
-namespace {
-
-std::size_t impossible_byte_vector_size() {
-    const auto max_size = std::vector<std::byte>{}.max_size();
-    if (max_size == (std::numeric_limits<std::size_t>::max)()) {
-        SKIP("byte vector max_size cannot be overflowed on this standard library");
-    }
-    return max_size + 1U;
-}
-
-}  // namespace
-
 TEST_CASE("byte_vector helpers translate impossible byte-buffer growth",
           "[unit][allocation][byte_vector]") {
-    const auto impossible_size = impossible_byte_vector_size();
+    const auto impossible_size = libbsa::tests::impossible_byte_vector_size();
 
     auto allocated = libbsa::detail::make_byte_vector(impossible_size, "test byte allocation");
     REQUIRE_FALSE(allocated);
