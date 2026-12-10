@@ -9,11 +9,8 @@
 #include "formats/bsa/tes3_bsa_layout.hpp"
 #include "formats/bsa/tes3_bsa_prepare.hpp"
 #include "formats/bsa/tes3_bsa_serialize.hpp"
-#include "formats/bsa/tes4_bsa_constants.hpp"
-#include "formats/bsa/tes4_bsa_layout.hpp"
 #include "formats/bsa/tes4_bsa_prepare.hpp"
 #include "formats/bsa/tes4_bsa_profile.hpp"
-#include "formats/bsa/tes4_bsa_serialize.hpp"
 #include "support/child_test_process.hpp"
 #include "texture/dds_layout.hpp"
 #include "texture/directxtex_analyzer.hpp"
@@ -178,15 +175,6 @@ std::vector<std::byte> read_stage_binary_file(const std::filesystem::path& path)
     return bytes;
 }
 
-std::uint32_t read_stage_u32_le_at(std::span<const std::byte> bytes, std::size_t offset) {
-    REQUIRE(offset <= bytes.size());
-    REQUIRE(bytes.size() - offset >= sizeof(std::uint32_t));
-    return std::to_integer<std::uint32_t>(bytes[offset]) |
-           (std::to_integer<std::uint32_t>(bytes[offset + 1U]) << 8U) |
-           (std::to_integer<std::uint32_t>(bytes[offset + 2U]) << 16U) |
-           (std::to_integer<std::uint32_t>(bytes[offset + 3U]) << 24U);
-}
-
 libbsa::formats::ba2::ba2_profile require_gnrl_profile(
     libbsa::ba2_gnrl_target target = libbsa::ba2_gnrl_target::fallout4,
     const libbsa::ba2_gnrl_writer_options& options = {}) {
@@ -225,33 +213,11 @@ libbsa::formats::ba2::ba2_gnrl_prepared_entry ba2_gnrl_memory_stage_entry(
         libbsa::detail::stored_payload::from_owned_bytes(std::move(bytes))};
 }
 
-libbsa::formats::bsa::tes4_prepared_entry tes4_memory_stage_entry(std::string file_name,
-                                                                  std::vector<std::byte> bytes) {
-    const auto file_hash = static_cast<std::uint64_t>(file_name.size());
-    return libbsa::formats::bsa::tes4_prepared_entry{
-        "Meshes",  "meshes", std::move(file_name),
-        file_hash, 0U,       libbsa::detail::stored_payload::from_owned_bytes(std::move(bytes))};
-}
-
 libbsa::detail::finalization_workspace reserve_stage_workspace(std::string output_name) {
     auto workspace = libbsa::detail::finalization_workspace::reserve(
         stage_output_path(std::move(output_name)), "TES4 writer stage test");
     REQUIRE(workspace.has_value());
     return std::move(workspace).value();
-}
-
-std::vector<libbsa::formats::bsa::tes4_prepared_folder> tes4_stage_folders(
-    std::vector<std::pair<std::string, std::vector<std::byte>>> entries) {
-    std::vector<libbsa::formats::bsa::tes4_prepared_entry> prepared_entries;
-    prepared_entries.reserve(entries.size());
-    for (auto& [file_name, bytes] : entries) {
-        prepared_entries.push_back(tes4_memory_stage_entry(std::move(file_name), std::move(bytes)));
-    }
-
-    std::vector<libbsa::formats::bsa::tes4_prepared_folder> folders;
-    folders.push_back(
-        libbsa::formats::bsa::tes4_prepared_folder{"Meshes", 1U, std::move(prepared_entries)});
-    return folders;
 }
 
 std::vector<std::byte> repeated_bytes(std::size_t size, std::uint8_t seed) {
@@ -785,281 +751,6 @@ TEST_CASE("tes4 writer preparation stage prepares minimal memory folders",
     CHECK(folders.value()[0].entries[0].file_name == "Probe.nif");
     CHECK(folders.value()[0].entries[0].payload.size() == 10U);
     CHECK(file_flags != 0U);
-}
-
-TEST_CASE("tes4 writer placement wires the payload placer to this family",
-          "[unit][writer-stage][tes4_bsa_writer][payload_placement]") {
-    // The sharing rule itself is covered once at the Payload Placement module's
-    // own interface. What has to be proven here is only that TES4-family layout
-    // hands the module the right family-specific construction values, because a
-    // wrong base offset or a wrong policy is a mistake this family made.
-    //
-    // The module's diagnostic label is deliberately not asserted here: its only
-    // labelled diagnostic is a 64-bit payload span overflow, and TES4-family
-    // rejects any stored size above its size-flag limits before a placement
-    // happens, so no reachable input to this function can produce it. That the
-    // label is echoed at all is proven at the module seam.
-    const auto payload = bytes_from_text("shared");
-    const auto profile = require_tes4_profile();
-    libbsa::tes4_bsa_writer_options options;
-    options.compression_policy = libbsa::archive_compression_policy::all_raw;
-
-    SECTION("the payload area starts past the header, records, blocks and file names") {
-        auto folders = tes4_stage_folders({{"A.nif", payload}, {"B.nif", payload}});
-        options.deduplicate_payloads = false;
-
-        auto plan =
-            libbsa::formats::bsa::tes4_plan_placements(std::move(folders), profile, options, 0U);
-
-        REQUIRE(plan.has_value());
-        REQUIRE(plan.value().payloads.size() == 2U);
-        // One "Meshes" folder block: a bzstring folder name (length prefix plus
-        // name plus terminator) followed by one file record per entry.
-        const std::size_t folder_block_size =
-            std::string_view{"Meshes"}.size() + 2U +
-            (2U * libbsa::formats::bsa::tes4_bsa_file_record_size);
-        const auto expected_base_offset = static_cast<std::uint32_t>(
-            libbsa::formats::bsa::tes4_bsa_header_size + profile.folder_record_size() +
-            folder_block_size + plan.value().total_file_name_length);
-        CHECK(plan.value().payloads[0].offset == expected_base_offset);
-        CHECK(plan.value().payloads[1].offset == expected_base_offset + payload.size());
-    }
-
-    SECTION("the dedupe option selects the placer's sharing policy") {
-        auto distinct = tes4_stage_folders({{"A.nif", payload}, {"B.nif", payload}});
-        options.deduplicate_payloads = false;
-        auto distinct_plan =
-            libbsa::formats::bsa::tes4_plan_placements(std::move(distinct), profile, options, 0U);
-
-        REQUIRE(distinct_plan.has_value());
-        REQUIRE(distinct_plan.value().payloads.size() == 2U);
-        REQUIRE(distinct_plan.value().folders.size() == 1U);
-        REQUIRE(distinct_plan.value().folders[0].entries.size() == 2U);
-        const auto distinct_first_index = distinct_plan.value().folders[0].entries[0].payload_index;
-        const auto distinct_second_index =
-            distinct_plan.value().folders[0].entries[1].payload_index;
-        CHECK(distinct_first_index != distinct_second_index);
-        CHECK(distinct_plan.value().payloads[distinct_first_index].offset !=
-              distinct_plan.value().payloads[distinct_second_index].offset);
-
-        auto deduped = tes4_stage_folders({{"A.nif", payload}, {"B.nif", payload}});
-        options.deduplicate_payloads = true;
-        auto deduped_plan =
-            libbsa::formats::bsa::tes4_plan_placements(std::move(deduped), profile, options, 0U);
-
-        REQUIRE(deduped_plan.has_value());
-        REQUIRE(deduped_plan.value().payloads.size() == 1U);
-        REQUIRE(deduped_plan.value().folders.size() == 1U);
-        CHECK(deduped_plan.value().folders[0].entries[0].payload_index ==
-              deduped_plan.value().folders[0].entries[1].payload_index);
-        // Sharing must not change record geometry: both entries are still files.
-        CHECK(deduped_plan.value().file_count == 2U);
-    }
-}
-
-TEST_CASE("tes4 writer placement preserves the first occurrence as the shared placement",
-          "[unit][writer-stage][tes4_bsa_writer][dedupe]") {
-    const auto shared = bytes_from_text("shared");
-    const auto unique = bytes_from_text("different");
-    const auto profile = require_tes4_profile();
-    libbsa::tes4_bsa_writer_options options;
-    options.compression_policy = libbsa::archive_compression_policy::all_raw;
-    options.deduplicate_payloads = true;
-    // Preparation sorts entries into canonical record order, so the placement
-    // order here is A, B, C and the first of the two identical payloads must own
-    // the location the third entry reuses.
-    auto folders = tes4_stage_folders({{"A.nif", shared}, {"B.nif", unique}, {"C.nif", shared}});
-
-    auto plan =
-        libbsa::formats::bsa::tes4_plan_placements(std::move(folders), profile, options, 0U);
-
-    REQUIRE(plan.has_value());
-    REQUIRE(plan.value().folders.size() == 1U);
-    REQUIRE(plan.value().folders[0].entries.size() == 3U);
-    REQUIRE(plan.value().payloads.size() == 2U);
-    const auto& entries = plan.value().folders[0].entries;
-    CHECK(entries[0].payload_index == 0U);
-    CHECK(entries[1].payload_index == 1U);
-    CHECK(entries[2].payload_index == 0U);
-    // Physical geometry: the second placement trails the first, and the shared
-    // third entry adds no payload-area bytes at all.
-    CHECK(plan.value().payloads[1].offset ==
-          plan.value().payloads[0].offset + static_cast<std::uint32_t>(shared.size()));
-    CHECK(plan.value().payloads[0].stored_size == shared.size());
-    CHECK(plan.value().payloads[1].stored_size == unique.size());
-}
-
-TEST_CASE("tes4 writer placement plan uses resolved profile folder record sizing",
-          "[unit][writer-stage][tes4_bsa_writer]") {
-    struct layout_expectation {
-        libbsa::tes4_bsa_target target;
-        std::uint64_t folder_block_offset;
-        std::uint32_t payload_offset;
-    };
-    constexpr std::array expectations{
-        layout_expectation{libbsa::tes4_bsa_target::oblivion, 58U, 82U},
-        layout_expectation{libbsa::tes4_bsa_target::fallout3, 58U, 82U},
-        layout_expectation{libbsa::tes4_bsa_target::skyrim_se, 66U, 90U},
-    };
-
-    for (const auto& expected : expectations) {
-        const auto profile = require_tes4_profile(expected.target);
-        libbsa::tes4_bsa_writer_options options;
-        options.compression_policy = libbsa::archive_compression_policy::all_raw;
-        auto folders = tes4_stage_folders({{"A.nif", bytes_from_text("data")}});
-
-        auto plan =
-            libbsa::formats::bsa::tes4_plan_placements(std::move(folders), profile, options, 0U);
-
-        REQUIRE(plan.has_value());
-        CHECK(plan.value().total_file_name_length == 6U);
-        CHECK(plan.value().folders[0].folder_block_offset == expected.folder_block_offset);
-        const auto payload_index = plan.value().folders[0].entries[0].payload_index;
-        CHECK(plan.value().payloads[payload_index].offset == expected.payload_offset);
-    }
-}
-
-TEST_CASE("tes4 writer serialization stage emits profile-selected folder record bytes",
-          "[unit][writer-stage][tes4_bsa_writer]") {
-    struct serialization_expectation {
-        libbsa::tes4_bsa_target target;
-        std::uint32_t version;
-        std::uint32_t archive_flags;
-        std::vector<std::byte> folder_record;
-    };
-    const std::array expectations{
-        serialization_expectation{
-            libbsa::tes4_bsa_target::oblivion,
-            103U,
-            0x0003U,
-            {std::byte{0x01}, std::byte{0x00}, std::byte{0x00}, std::byte{0x00}, std::byte{0x00},
-             std::byte{0x00}, std::byte{0x00}, std::byte{0x00}, std::byte{0x01}, std::byte{0x00},
-             std::byte{0x00}, std::byte{0x00}, std::byte{0x3A}, std::byte{0x00}, std::byte{0x00},
-             std::byte{0x00}}},
-        serialization_expectation{
-            libbsa::tes4_bsa_target::fallout3,
-            104U,
-            0x0103U,
-            {std::byte{0x01}, std::byte{0x00}, std::byte{0x00}, std::byte{0x00}, std::byte{0x00},
-             std::byte{0x00}, std::byte{0x00}, std::byte{0x00}, std::byte{0x01}, std::byte{0x00},
-             std::byte{0x00}, std::byte{0x00}, std::byte{0x3A}, std::byte{0x00}, std::byte{0x00},
-             std::byte{0x00}}},
-        serialization_expectation{
-            libbsa::tes4_bsa_target::skyrim_se,
-            105U,
-            0x0103U,
-            {std::byte{0x01}, std::byte{0x00}, std::byte{0x00}, std::byte{0x00}, std::byte{0x00},
-             std::byte{0x00}, std::byte{0x00}, std::byte{0x00}, std::byte{0x01}, std::byte{0x00},
-             std::byte{0x00}, std::byte{0x00}, std::byte{0x00}, std::byte{0x00}, std::byte{0x00},
-             std::byte{0x00}, std::byte{0x42}, std::byte{0x00}, std::byte{0x00}, std::byte{0x00},
-             std::byte{0x00}, std::byte{0x00}, std::byte{0x00}, std::byte{0x00}}},
-    };
-
-    libbsa::tes4_bsa_writer_options options;
-    options.compression_policy = libbsa::archive_compression_policy::all_raw;
-    options.embed_file_names = true;
-    for (const auto& expected : expectations) {
-        const auto profile = require_tes4_profile(expected.target);
-        auto folders = tes4_stage_folders({{"A.nif", bytes_from_text("data")}});
-        auto plan =
-            libbsa::formats::bsa::tes4_plan_placements(std::move(folders), profile, options, 0U);
-        REQUIRE(plan.has_value());
-
-        const auto output =
-            stage_output_path("tes4-profile-record-v" + std::to_string(expected.version) + ".bsa");
-        auto written = libbsa::formats::bsa::tes4_write_archive_bytes(plan.value(), output);
-
-        REQUIRE(written.has_value());
-        const auto bytes = read_stage_binary_file(output);
-        CHECK(read_stage_u32_le_at(bytes, 4U) == expected.version);
-        CHECK(read_stage_u32_le_at(bytes, 12U) == expected.archive_flags);
-        REQUIRE(bytes.size() >= 36U + expected.folder_record.size());
-        CHECK(std::vector<std::byte>{bytes.begin() + 36U,
-                                     bytes.begin() + 36U + expected.folder_record.size()} ==
-              expected.folder_record);
-    }
-}
-
-TEST_CASE("tes4 writer placement preserves distinct zero-length entries without dedupe",
-          "[unit][writer-stage][tes4_bsa_writer]") {
-    const auto profile = require_tes4_profile();
-    libbsa::tes4_bsa_writer_options options;
-    options.compression_policy = libbsa::archive_compression_policy::all_raw;
-    auto folders = tes4_stage_folders({{"EmptyA.nif", {}}, {"EmptyB.nif", {}}});
-
-    auto plan =
-        libbsa::formats::bsa::tes4_plan_placements(std::move(folders), profile, options, 0U);
-
-    REQUIRE(plan.has_value());
-    REQUIRE(plan.value().payloads.size() == 2U);
-    const auto first_index = plan.value().folders[0].entries[0].payload_index;
-    const auto second_index = plan.value().folders[0].entries[1].payload_index;
-    CHECK(first_index != second_index);
-    CHECK(plan.value().payloads[first_index].stored_size == 0U);
-    CHECK(plan.value().payloads[second_index].stored_size == 0U);
-    // BSArchPro records the same current data cursor for adjacent empty payloads.
-    CHECK(plan.value().payloads[first_index].offset == plan.value().payloads[second_index].offset);
-}
-
-TEST_CASE("tes4 writer serialization uses snapshots after original sources change",
-          "[unit][writer-stage][tes4_bsa_writer][writer-source-io]") {
-    const auto payload = bytes_from_text("tes4 raw snapshot payload");
-    const auto modified_source = stage_output_path("tes4-snapshot-modified.bin");
-    const auto deleted_source = stage_output_path("tes4-snapshot-deleted.bin");
-    write_stage_binary_file(modified_source, payload);
-    write_stage_binary_file(deleted_source, payload);
-
-    std::vector<libbsa::formats::bsa::tes4_writer_entry> entries;
-    for (const auto& [archive_path, source] :
-         std::array{std::pair{std::string_view{"Meshes/Snapshot/Modified.nif"}, modified_source},
-                    std::pair{std::string_view{"Meshes/Snapshot/Deleted.nif"}, deleted_source}}) {
-        auto entry = libbsa::formats::bsa::tes4_make_writer_entry(
-            archive_path, libbsa::entry_compression_policy::raw);
-        REQUIRE(entry.has_value());
-        entry.value().host_path = source.string();
-        entry.value().from_memory = false;
-        entries.push_back(std::move(entry).value());
-    }
-    auto memory_entry = libbsa::formats::bsa::tes4_make_writer_entry(
-        "Meshes/Snapshot/Memory.nif", libbsa::entry_compression_policy::raw);
-    REQUIRE(memory_entry.has_value());
-    memory_entry.value().memory_bytes = payload;
-    memory_entry.value().from_memory = true;
-    entries.push_back(std::move(memory_entry).value());
-
-    const auto profile = require_tes4_profile();
-    libbsa::tes4_bsa_writer_options options;
-    options.compression_policy = libbsa::archive_compression_policy::all_raw;
-    options.deduplicate_payloads = true;
-    std::uint32_t file_flags = 0U;
-    const auto output = stage_output_path("tes4-snapshot-stable.bsa");
-    auto workspace = reserve_stage_workspace("tes4-snapshot-stable-final.bsa");
-
-    auto folders = libbsa::formats::bsa::tes4_prepare_folders(entries, profile, options, 2U,
-                                                              file_flags, workspace);
-    REQUIRE(folders.has_value());
-
-    write_stage_binary_file(modified_source, bytes_from_text("mutated original source"));
-    std::error_code removal_error;
-    REQUIRE(std::filesystem::remove(deleted_source, removal_error));
-    REQUIRE_FALSE(removal_error);
-
-    auto plan = libbsa::formats::bsa::tes4_plan_placements(std::move(folders).value(), profile,
-                                                           options, file_flags);
-    REQUIRE(plan.has_value());
-    CHECK(plan.value().payloads.size() == 1U);
-
-    auto written = libbsa::formats::bsa::tes4_write_archive_bytes(plan.value(), output);
-    REQUIRE(written.has_value());
-
-    auto opened = libbsa::archive_reader::open(output.string());
-    REQUIRE(opened.has_value());
-    for (const auto path : {"Meshes/Snapshot/Modified.nif", "Meshes/Snapshot/Deleted.nif",
-                            "Meshes/Snapshot/Memory.nif"}) {
-        auto extracted = opened.value().extract_bytes(path);
-        REQUIRE(extracted.has_value());
-        CHECK(extracted.value() == payload);
-    }
 }
 
 static_assert(std::is_move_constructible_v<libbsa::formats::ba2::ba2_dx10_prepared_chunk>);
