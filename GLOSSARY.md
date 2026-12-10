@@ -28,6 +28,10 @@ _Avoid_: Unpack pipeline, extraction orchestration
 The exact byte sequence an archive entry references in the archive payload area, after any format-required prefixing and compression. It is distinct from the decoded entry bytes and from the location assigned during archive layout.
 _Avoid_: Source payload, raw payload, final stored buffer
 
+**Payload Codec**:
+The single transformation boundary between decoded entry or texture-chunk bytes and the compressed or uncompressed body of a **Stored Payload**, governed by an explicitly selected compression method and an exact-size decode contract. Format-specific prefixing, framing, and metadata-driven method selection belong outside it.
+_Avoid_: Compression router, codec router, sub-codec
+
 **Payload Placement**:
 The assignment of a Stored Payload to a location in the archive payload area, together with any sharing of that location between records. Placement is authoritative for location and sharing; it is not authoritative for payload creation, compression, or record geometry.
 _Avoid_: dedupe, payload sharing, offset assignment
