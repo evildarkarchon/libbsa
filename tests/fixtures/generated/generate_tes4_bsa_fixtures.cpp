@@ -1,5 +1,5 @@
 #include <detail/bethesda_hash.hpp>
-#include <detail/compression_router.hpp>
+#include <detail/payload_codec.hpp>
 #include <formats/bsa/tes4_bsa_constants.hpp>
 
 #include <algorithm>

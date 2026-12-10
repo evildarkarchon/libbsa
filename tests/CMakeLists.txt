@@ -96,14 +96,13 @@ add_executable(libbsa_tests
   unit/compatibility_warning_tests.cpp
   unit/compatibility_matrix_tests.cpp
   unit/binary_io_tests.cpp
+  unit/byte_vector_tests.cpp
   unit/parser_primitives_tests.cpp
+  unit/payload_codec_tests.cpp
   unit/payload_placement_tests.cpp
   unit/payload_span_exclusivity_tests.cpp
   unit/archive_path_tests.cpp
   unit/payload_stream_tests.cpp
-  unit/zlib_codec_tests.cpp
-  unit/lz4_codec_tests.cpp
-  unit/compression_router_tests.cpp
   unit/stored_payload_tests.cpp
   unit/host_file_tests.cpp
   unit/host_file_path_tests.cpp
