@@ -7,11 +7,11 @@
 #include <detail/archive_path.hpp>
 #include <detail/bethesda_hash.hpp>
 #include <detail/binary_io.hpp>
-#include <detail/compression_router.hpp>
 #include <detail/host_file.hpp>
 #include <detail/host_file_path.hpp>
 #include <detail/parallel_work.hpp>
 #include <detail/parser_primitives.hpp>
+#include <detail/payload_codec.hpp>
 #include <detail/payload_placement.hpp>
 #include <detail/stored_payload.hpp>
 #include <detail/writer_publish.hpp>

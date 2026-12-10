@@ -2,8 +2,8 @@
 
 #include "formats/ba2/ba2_profile.hpp"
 
-#include <detail/compression_router.hpp>
 #include <detail/host_file.hpp>
+#include <detail/payload_codec.hpp>
 #include <detail/payload_stream.hpp>
 
 #include "texture/dds_layout.hpp"

@@ -2,8 +2,8 @@
 
 #include <libbsa/archive.hpp>
 
-#include <detail/compression_router.hpp>
 #include <detail/host_file.hpp>
+#include <detail/payload_codec.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -22,12 +22,13 @@
 
 namespace {
 
-constexpr libbsa::detail::host_file_context router_host_context{
-    "router test failed to open payload", "router test failed to inspect payload",
-    "router test failed to read payload", "router test payload changed", "router test payload"};
+constexpr libbsa::detail::host_file_context payload_codec_host_context{
+    "payload codec test failed to open payload", "payload codec test failed to inspect payload",
+    "payload codec test failed to read payload", "payload codec test payload changed",
+    "payload codec test payload"};
 
-std::vector<std::byte> router_vector() {
-    constexpr std::string_view text = "libbsa explicit compression router vector";
+std::vector<std::byte> payload_codec_vector() {
+    constexpr std::string_view text = "libbsa explicit payload codec vector";
     std::vector<std::byte> bytes;
     for (int repeat = 0; repeat < 4; ++repeat) {
         std::transform(text.begin(), text.end(), std::back_inserter(bytes),
@@ -84,8 +85,8 @@ std::vector<std::byte> wrap_with_padding(std::span<const std::byte> payload) {
 
 class recording_sink final : public libbsa::payload_sink {
    public:
-    /// Records each accepted write so router tests can verify exact bytes and
-    /// chunk bounds.
+    /// Records each accepted write so payload codec tests can verify exact bytes
+    /// and chunk bounds.
     libbsa::result<std::size_t> write(std::span<const std::byte> bytes) override {
         bytes_.insert(bytes_.end(), bytes.begin(), bytes.end());
         write_sizes_.push_back(bytes.size());
@@ -118,7 +119,7 @@ class partial_sink final : public libbsa::payload_sink {
 
 class temporary_payload_file final {
    public:
-    /// Writes `bytes` to a unique temporary file for router sink tests.
+    /// Writes `bytes` to a unique temporary file for payload codec sink tests.
     explicit temporary_payload_file(std::span<const std::byte> bytes) : path_{next_temp_path()} {
         std::ofstream output{path_, std::ios::binary | std::ios::trunc};
         REQUIRE(output.good());
@@ -141,7 +142,7 @@ class temporary_payload_file final {
     static std::filesystem::path next_temp_path() {
         static std::atomic<std::uint64_t> counter{0U};
         return std::filesystem::temp_directory_path() /
-               ("libbsa_compression_router_" +
+               ("libbsa_payload_codec_" +
                 std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)) + ".bin");
     }
 
@@ -150,16 +151,15 @@ class temporary_payload_file final {
 
 libbsa::detail::host_file_observation open_observation(const temporary_payload_file& file) {
     auto opened =
-        libbsa::detail::host_file_observation::open_native(file.path(), router_host_context);
+        libbsa::detail::host_file_observation::open_native(file.path(), payload_codec_host_context);
     REQUIRE(opened.has_value());
     return std::move(opened).value();
 }
 
 }  // namespace
 
-TEST_CASE("compression_router dispatches explicit codec methods",
-          "[unit][compression][compression-router]") {
-    const auto original = router_vector();
+TEST_CASE("payload_codec dispatches explicit codec methods", "[unit][compression][payload-codec]") {
+    const auto original = payload_codec_vector();
     for (auto method :
          {libbsa::detail::compression_method::zlib, libbsa::detail::compression_method::lz4_frame,
           libbsa::detail::compression_method::lz4_block}) {
@@ -172,9 +172,9 @@ TEST_CASE("compression_router dispatches explicit codec methods",
     }
 }
 
-TEST_CASE("compression_router none method preserves exact input bytes",
-          "[unit][compression][compression-router]") {
-    const auto original = router_vector();
+TEST_CASE("payload_codec none method preserves exact input bytes",
+          "[unit][compression][payload-codec]") {
+    const auto original = payload_codec_vector();
     auto compressed =
         libbsa::detail::compress_payload(libbsa::detail::compression_method::none, original);
     REQUIRE(compressed);
@@ -191,10 +191,10 @@ TEST_CASE("compression_router none method preserves exact input bytes",
     REQUIRE(wrong_size.error().code == libbsa::error_code::format_error);
 }
 
-TEST_CASE("compression_router sink route streams uncompressed payloads and validates size",
-          "[unit][compression][compression-router][sink]") {
+TEST_CASE("payload_codec sink route streams uncompressed payloads and validates size",
+          "[unit][compression][payload-codec][sink]") {
     constexpr std::size_t chunk_size = 19U;
-    const auto original = router_vector();
+    const auto original = payload_codec_vector();
     const auto wrapped = wrap_with_padding(original);
     temporary_payload_file file{wrapped};
     const auto observation = open_observation(file);
@@ -202,7 +202,7 @@ TEST_CASE("compression_router sink route streams uncompressed payloads and valid
     recording_sink sink;
     auto decoded = libbsa::detail::decompress_payload_exact_to_sink(
         libbsa::detail::compression_method::none, observation,
-        libbsa::detail::observed_range{1U, original.size(), "router uncompressed payload"},
+        libbsa::detail::observed_range{1U, original.size(), "payload codec uncompressed payload"},
         original.size(), sink, chunk_size);
 
     REQUIRE(decoded);
@@ -215,17 +215,17 @@ TEST_CASE("compression_router sink route streams uncompressed payloads and valid
     recording_sink mismatch_sink;
     auto mismatch = libbsa::detail::decompress_payload_exact_to_sink(
         libbsa::detail::compression_method::none, observation,
-        libbsa::detail::observed_range{1U, original.size(), "router uncompressed mismatch"},
+        libbsa::detail::observed_range{1U, original.size(), "payload codec uncompressed mismatch"},
         original.size() + 1U, mismatch_sink, chunk_size);
     REQUIRE_FALSE(mismatch);
     CHECK(mismatch.error().code == libbsa::error_code::format_error);
     CHECK(mismatch_sink.bytes().empty());
 }
 
-TEST_CASE("compression_router sink route streams LZ4 frame payloads",
-          "[unit][compression][compression-router][sink]") {
+TEST_CASE("payload_codec sink route streams LZ4 frame payloads",
+          "[unit][compression][payload-codec][sink]") {
     constexpr std::size_t chunk_size = 19U;
-    const auto original = router_vector();
+    const auto original = payload_codec_vector();
     auto compressed =
         libbsa::detail::compress_payload(libbsa::detail::compression_method::lz4_frame, original);
     REQUIRE(compressed);
@@ -236,7 +236,8 @@ TEST_CASE("compression_router sink route streams LZ4 frame payloads",
 
     auto decoded = libbsa::detail::decompress_payload_exact_to_sink(
         libbsa::detail::compression_method::lz4_frame, observation,
-        libbsa::detail::observed_range{1U, compressed.value().size(), "router LZ4 frame payload"},
+        libbsa::detail::observed_range{1U, compressed.value().size(),
+                                       "payload codec LZ4 frame payload"},
         original.size(), sink, chunk_size);
 
     REQUIRE(decoded);
@@ -247,10 +248,10 @@ TEST_CASE("compression_router sink route streams LZ4 frame payloads",
     }
 }
 
-TEST_CASE("compression_router sink fallbacks preserve bytes and exact-size errors",
-          "[unit][compression][compression-router][sink]") {
+TEST_CASE("payload_codec sink fallbacks preserve bytes and exact-size errors",
+          "[unit][compression][payload-codec][sink]") {
     constexpr std::size_t chunk_size = 23U;
-    const auto original = router_vector();
+    const auto original = payload_codec_vector();
     for (const auto method : {libbsa::detail::compression_method::zlib,
                               libbsa::detail::compression_method::lz4_block}) {
         auto compressed = libbsa::detail::compress_payload(method, original);
@@ -263,7 +264,7 @@ TEST_CASE("compression_router sink fallbacks preserve bytes and exact-size error
         auto decoded = libbsa::detail::decompress_payload_exact_to_sink(
             method, observation,
             libbsa::detail::observed_range{1U, compressed.value().size(),
-                                           "router fallback payload"},
+                                           "payload codec fallback payload"},
             original.size(), sink, chunk_size);
 
         REQUIRE(decoded);
@@ -277,16 +278,16 @@ TEST_CASE("compression_router sink fallbacks preserve bytes and exact-size error
         auto mismatch = libbsa::detail::decompress_payload_exact_to_sink(
             method, observation,
             libbsa::detail::observed_range{1U, compressed.value().size(),
-                                           "router fallback payload mismatch"},
+                                           "payload codec fallback payload mismatch"},
             original.size() - 1U, mismatch_sink, chunk_size);
         REQUIRE_FALSE(mismatch);
         REQUIRE(mismatch.error().code == libbsa::error_code::format_error);
     }
 }
 
-TEST_CASE("compression_router sink route rejects out-of-bounds ranges and zero chunk size",
-          "[unit][malformed][compression][compression-router][sink]") {
-    const auto original = router_vector();
+TEST_CASE("payload_codec sink route rejects out-of-bounds ranges and zero chunk size",
+          "[unit][malformed][compression][payload-codec][sink]") {
+    const auto original = payload_codec_vector();
     temporary_payload_file file{original};
     const auto observation = open_observation(file);
 
@@ -297,25 +298,25 @@ TEST_CASE("compression_router sink route rejects out-of-bounds ranges and zero c
         recording_sink oob_sink;
         auto oob = libbsa::detail::decompress_payload_exact_to_sink(
             method, observation,
-            libbsa::detail::observed_range{original.size(), 1U, "oob router span"}, 1U, oob_sink,
-            16U);
+            libbsa::detail::observed_range{original.size(), 1U, "oob payload codec span"}, 1U,
+            oob_sink, 16U);
         REQUIRE_FALSE(oob);
         CHECK(oob.error().code == libbsa::error_code::format_error);
-        CHECK(oob.error().message.find("oob router span") != std::string::npos);
+        CHECK(oob.error().message.find("oob payload codec span") != std::string::npos);
 
         recording_sink zero_chunk_sink;
         auto zero_chunk = libbsa::detail::decompress_payload_exact_to_sink(
             method, observation,
-            libbsa::detail::observed_range{0U, original.size(), "zero-chunk router span"},
+            libbsa::detail::observed_range{0U, original.size(), "zero-chunk payload codec span"},
             original.size(), zero_chunk_sink, 0U);
         REQUIRE_FALSE(zero_chunk);
         CHECK(zero_chunk.error().code == libbsa::error_code::invalid_argument);
     }
 }
 
-TEST_CASE("compression_router rejects unsupported explicit enum values",
-          "[unit][malformed][compression][compression-router]") {
-    const auto original = router_vector();
+TEST_CASE("payload_codec rejects unsupported explicit enum values",
+          "[unit][malformed][compression][payload-codec]") {
+    const auto original = payload_codec_vector();
     const auto unsupported = static_cast<libbsa::detail::compression_method>(255);
 
     auto compressed = libbsa::detail::compress_payload(unsupported, original);
@@ -331,13 +332,13 @@ TEST_CASE("compression_router rejects unsupported explicit enum values",
     recording_sink sink;
     auto sink_decoded = libbsa::detail::decompress_payload_exact_to_sink(
         unsupported, observation,
-        libbsa::detail::observed_range{0U, original.size(), "unsupported router payload"},
+        libbsa::detail::observed_range{0U, original.size(), "unsupported payload codec payload"},
         original.size(), sink, 8U);
     REQUIRE_FALSE(sink_decoded);
     REQUIRE(sink_decoded.error().code == libbsa::error_code::invalid_argument);
 }
 
-TEST_CASE("compression_router zlib emits RFC1950-framed streams", "[unit][compression][zlib]") {
+TEST_CASE("payload_codec zlib emits RFC1950-framed streams", "[unit][compression][zlib]") {
     const auto original = zlib_vector();
 
     auto compressed =
@@ -353,7 +354,7 @@ TEST_CASE("compression_router zlib emits RFC1950-framed streams", "[unit][compre
     CHECK((((cmf << 8U) | flg) % 31U) == 0U);
 }
 
-TEST_CASE("compression_router zlib round trips exact-size payloads", "[unit][compression][zlib]") {
+TEST_CASE("payload_codec zlib round trips exact-size payloads", "[unit][compression][zlib]") {
     const auto original = zlib_vector();
 
     auto compressed =
@@ -366,7 +367,7 @@ TEST_CASE("compression_router zlib round trips exact-size payloads", "[unit][com
     REQUIRE(decompressed.value() == original);
 }
 
-TEST_CASE("compression_router zlib rejects raw deflate payloads",
+TEST_CASE("payload_codec zlib rejects raw deflate payloads",
           "[unit][malformed][compression][zlib]") {
     const auto original = zlib_vector();
     auto compressed =
@@ -383,7 +384,7 @@ TEST_CASE("compression_router zlib rejects raw deflate payloads",
     REQUIRE(decompressed.error().code == libbsa::error_code::format_error);
 }
 
-TEST_CASE("compression_router zlib rejects truncated and exact-size mismatches",
+TEST_CASE("payload_codec zlib rejects truncated and exact-size mismatches",
           "[unit][malformed][compression][zlib]") {
     const auto original = zlib_vector();
     auto compressed =
@@ -408,7 +409,7 @@ TEST_CASE("compression_router zlib rejects truncated and exact-size mismatches",
     REQUIRE(too_small.error().code == libbsa::error_code::format_error);
 }
 
-TEST_CASE("compression_router zlib tolerates a missing Adler-32 trailer at the exact size",
+TEST_CASE("payload_codec zlib tolerates a missing Adler-32 trailer at the exact size",
           "[unit][compression][zlib][compatibility]") {
     const auto original = zlib_vector();
     auto compressed =
@@ -429,7 +430,7 @@ TEST_CASE("compression_router zlib tolerates a missing Adler-32 trailer at the e
     REQUIRE(wrong_size.error().code == libbsa::error_code::format_error);
 }
 
-TEST_CASE("compression_router zlib rejects a present but corrupt Adler-32 trailer",
+TEST_CASE("payload_codec zlib rejects a present but corrupt Adler-32 trailer",
           "[unit][malformed][compression][zlib]") {
     const auto original = zlib_vector();
     auto compressed =
@@ -449,7 +450,7 @@ TEST_CASE("compression_router zlib rejects a present but corrupt Adler-32 traile
     REQUIRE(decompressed.error().code == libbsa::error_code::format_error);
 }
 
-TEST_CASE("compression_router zlib decodes an empty payload to zero bytes",
+TEST_CASE("payload_codec zlib decodes an empty payload to zero bytes",
           "[unit][compression][zlib][compatibility]") {
     // Vanilla Fallout - Misc.bsa stores a zero-length file as a compressed
     // entry whose payload is zero bytes long, with no zlib header at all.
@@ -460,7 +461,7 @@ TEST_CASE("compression_router zlib decodes an empty payload to zero bytes",
     CHECK(decompressed.value().empty());
 }
 
-TEST_CASE("compression_router zlib rejects an empty payload when bytes are expected",
+TEST_CASE("payload_codec zlib rejects an empty payload when bytes are expected",
           "[unit][malformed][compression][zlib]") {
     auto decompressed =
         libbsa::detail::decompress_payload_exact(libbsa::detail::compression_method::zlib, {}, 1U);
@@ -469,7 +470,7 @@ TEST_CASE("compression_router zlib rejects an empty payload when bytes are expec
     REQUIRE(decompressed.error().code == libbsa::error_code::format_error);
 }
 
-TEST_CASE("compression_router zlib translates impossible output allocations",
+TEST_CASE("payload_codec zlib translates impossible output allocations",
           "[unit][malformed][compression][zlib][allocation]") {
     auto decompressed = libbsa::detail::decompress_payload_exact(
         libbsa::detail::compression_method::zlib, {}, impossible_byte_vector_size());
@@ -477,7 +478,7 @@ TEST_CASE("compression_router zlib translates impossible output allocations",
     REQUIRE(decompressed.error().code == libbsa::error_code::format_error);
 }
 
-TEST_CASE("compression_router lz4 frame and raw block round trip independently",
+TEST_CASE("payload_codec lz4 frame and raw block round trip independently",
           "[unit][compression][lz4]") {
     const auto original = lz4_vector();
 
@@ -498,7 +499,7 @@ TEST_CASE("compression_router lz4 frame and raw block round trip independently",
     REQUIRE(block_decoded.value() == original);
 }
 
-TEST_CASE("compression_router lz4 rejects malformed frame and raw block payloads",
+TEST_CASE("payload_codec lz4 rejects malformed frame and raw block payloads",
           "[unit][malformed][compression][lz4]") {
     const auto original = lz4_vector();
     auto frame =
@@ -522,7 +523,7 @@ TEST_CASE("compression_router lz4 rejects malformed frame and raw block payloads
     REQUIRE(bad_block.error().code == libbsa::error_code::format_error);
 }
 
-TEST_CASE("compression_router lz4 frame exact-to-sink streams bounded chunks",
+TEST_CASE("payload_codec lz4 frame exact-to-sink streams bounded chunks",
           "[unit][compression][lz4][sink]") {
     const auto original = lz4_vector();
     auto frame =
@@ -587,7 +588,7 @@ TEST_CASE("compression_router lz4 frame exact-to-sink streams bounded chunks",
 }
 
 TEST_CASE(
-    "compression_router lz4 frame exact-to-sink rejects malformed, trailing, and mismatched frames",
+    "payload_codec lz4 frame exact-to-sink rejects malformed, trailing, and mismatched frames",
     "[unit][malformed][compression][lz4][sink]") {
     const auto original = lz4_vector();
 
@@ -716,7 +717,7 @@ TEST_CASE(
     }
 }
 
-TEST_CASE("compression_router lz4 frame exact-to-sink propagates sink and argument errors",
+TEST_CASE("payload_codec lz4 frame exact-to-sink propagates sink and argument errors",
           "[unit][malformed][compression][lz4][sink]") {
     const auto original = lz4_vector();
     auto frame =
@@ -763,7 +764,7 @@ TEST_CASE("compression_router lz4 frame exact-to-sink propagates sink and argume
     }
 }
 
-TEST_CASE("compression_router lz4 rejects cross-format and exact-size mismatches",
+TEST_CASE("payload_codec lz4 rejects cross-format and exact-size mismatches",
           "[unit][malformed][compression][lz4]") {
     const auto original = lz4_vector();
     auto frame =
@@ -794,7 +795,7 @@ TEST_CASE("compression_router lz4 rejects cross-format and exact-size mismatches
     REQUIRE(block_wrong_size.error().code == libbsa::error_code::format_error);
 }
 
-TEST_CASE("compression_router lz4 translates impossible output allocations",
+TEST_CASE("payload_codec lz4 translates impossible output allocations",
           "[unit][malformed][compression][lz4][allocation]") {
     const auto impossible_size = impossible_byte_vector_size();
 

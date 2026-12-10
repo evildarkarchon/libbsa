@@ -1,6 +1,6 @@
 #pragma once
 
-#include <detail/compression_router.hpp>
+#include <detail/payload_codec.hpp>
 
 #include <libbsa/archive.hpp>
 #include <libbsa/result.hpp>

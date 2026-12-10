@@ -3,9 +3,9 @@
 #include "formats/ba2/ba2_constants.hpp"
 #include "formats/ba2/ba2_record_identity.hpp"
 
-#include <detail/compression_router.hpp>
 #include <detail/host_file.hpp>
 #include <detail/parallel_work.hpp>
+#include <detail/payload_codec.hpp>
 
 #include <algorithm>
 #include <limits>

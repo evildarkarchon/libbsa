@@ -2,7 +2,7 @@
 
 #include "formats/ba2/ba2_profile.hpp"
 
-#include <detail/compression_router.hpp>
+#include <detail/payload_codec.hpp>
 #include <detail/stored_payload.hpp>
 
 #include <libbsa/archive.hpp>
