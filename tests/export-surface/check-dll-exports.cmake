@@ -50,7 +50,6 @@ foreach(private_symbol IN ITEMS
     "@formats@libbsa"
     "@texture@libbsa"
     "write_tes3_bsa_archive"
-    "write_tes4_bsa_archive"
     "write_ba2_gnrl_archive"
     "write_ba2_dx10_archive"
     "deflate_"
