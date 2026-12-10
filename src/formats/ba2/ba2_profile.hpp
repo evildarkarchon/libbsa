@@ -5,7 +5,7 @@
 
 #include "formats/ba2/ba2_subtype.hpp"
 
-#include <detail/compression_router.hpp>
+#include <detail/payload_codec.hpp>
 
 #include <cstddef>
 #include <cstdint>

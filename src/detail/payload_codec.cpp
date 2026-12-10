@@ -1,4 +1,4 @@
-#include <detail/compression_router.hpp>
+#include <detail/payload_codec.hpp>
 
 #include <detail/byte_vector.hpp>
 #include <detail/payload_stream.hpp>
@@ -18,7 +18,7 @@ namespace libbsa::detail {
 namespace {
 
 result<std::vector<std::byte>> copy_bytes(std::span<const std::byte> input) {
-    auto output = make_byte_vector(input.size(), "compression router uncompressed payload");
+    auto output = make_byte_vector(input.size(), "payload codec uncompressed payload");
     if (!output) {
         return output.error();
     }

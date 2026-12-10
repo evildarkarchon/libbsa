@@ -85,7 +85,7 @@ Every DEFLATE-family payload is RFC1950 zlib-wrapped, never bare RFC1951. The re
 
 LZ4 frame and raw block formats are different, and selecting the wrong API can fail or silently corrupt output. Keep the frame and block wrappers separate.
 
-Decompression helpers must be exact-size: fail if the decompressed byte count does not match the size recorded in archive metadata. The zlib route carries two narrow, corpus-proven exceptions that still honour the exact size, documented on `decompress_zlib_exact`: an empty payload decoding to zero bytes, and a complete DEFLATE stream whose Adler-32 trailer is missing or short. The second mirrors the reference's deliberate `Buffer error` tolerance for vanilla `Fallout - Misc.bsa` (`wbBSArchive.pas:1800-1810`). Do not widen either one.
+Decompression helpers must be exact-size: fail if the decompressed byte count does not match the size recorded in archive metadata. The **Payload Codec** zlib decode path (`src/detail/payload_codec.cpp`) carries two narrow, corpus-proven exceptions that still honour the exact size: an empty payload decoding to zero bytes, and a complete DEFLATE stream whose Adler-32 trailer is missing or short. The second mirrors the reference's deliberate `Buffer error` tolerance for vanilla `Fallout - Misc.bsa` (`wbBSArchive.pas:1800-1810`). Do not widen either one.
 
 BA2 DX10/DDS work goes through the DirectXTex adapter for dimensions, DXGI format, mip count, array/cubemap metadata, and mip chunk planning. Persist libbsa-native metadata, never DirectXTex objects.
 
