@@ -578,6 +578,18 @@ TEST_CASE("TES4 BSA writer resolves invalid targets at the finalization policy s
           "[unit][tes4_bsa_writer]") {
     const auto invalid_target = static_cast<libbsa::tes4_bsa_target>(0xFFFFU);
 
+    SECTION("worker count validation precedes output path validation") {
+        libbsa::tes4_bsa_writer writer{invalid_target};
+        libbsa::write_execution_options execution;
+        execution.worker_count = 0U;
+
+        auto written = writer.write_to("", execution);
+
+        REQUIRE_FALSE(written.has_value());
+        CHECK(written.error().code == libbsa::error_code::invalid_argument);
+        CHECK(written.error().message == "TES4 BSA writer worker_count must be positive");
+    }
+
     SECTION("output path validation precedes target resolution") {
         libbsa::tes4_bsa_writer writer{invalid_target};
 

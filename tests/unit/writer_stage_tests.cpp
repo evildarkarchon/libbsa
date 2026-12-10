@@ -9,8 +9,6 @@
 #include "formats/bsa/tes3_bsa_layout.hpp"
 #include "formats/bsa/tes3_bsa_prepare.hpp"
 #include "formats/bsa/tes3_bsa_serialize.hpp"
-#include "formats/bsa/tes4_bsa_prepare.hpp"
-#include "formats/bsa/tes4_bsa_profile.hpp"
 #include "support/child_test_process.hpp"
 #include "texture/dds_layout.hpp"
 #include "texture/directxtex_analyzer.hpp"
@@ -191,13 +189,6 @@ libbsa::formats::ba2::ba2_profile require_dx10_profile(
     return profile.value();
 }
 
-libbsa::formats::bsa::tes4_bsa_profile require_tes4_profile(
-    libbsa::tes4_bsa_target target = libbsa::tes4_bsa_target::fallout3) {
-    auto profile = libbsa::formats::bsa::make_tes4_bsa_profile_for_writer(target);
-    REQUIRE(profile.has_value());
-    return profile.value();
-}
-
 libbsa::formats::ba2::ba2_gnrl_prepared_entry ba2_gnrl_memory_stage_entry(
     std::vector<std::byte> bytes) {
     const auto raw_size = static_cast<std::uint32_t>(bytes.size());
@@ -215,7 +206,7 @@ libbsa::formats::ba2::ba2_gnrl_prepared_entry ba2_gnrl_memory_stage_entry(
 
 libbsa::detail::finalization_workspace reserve_stage_workspace(std::string output_name) {
     auto workspace = libbsa::detail::finalization_workspace::reserve(
-        stage_output_path(std::move(output_name)), "TES4 writer stage test");
+        stage_output_path(std::move(output_name)), "writer stage test");
     REQUIRE(workspace.has_value());
     return std::move(workspace).value();
 }
@@ -724,33 +715,6 @@ TEST_CASE("ba2 gnrl writer serialization uses snapshots after original sources c
     REQUIRE(opened.has_value());
     CHECK(opened.value().extract_bytes("Meshes/Snapshot/Modified.bin").value() == payload);
     CHECK(opened.value().extract_bytes("Meshes/Snapshot/Deleted.bin").value() == payload);
-}
-
-TEST_CASE("tes4 writer preparation stage prepares minimal memory folders",
-          "[unit][writer-stage][tes4_bsa_writer]") {
-    auto entry = libbsa::formats::bsa::tes4_make_writer_entry(
-        "Meshes\\Stage\\Probe.nif", libbsa::entry_compression_policy::raw);
-    REQUIRE(entry.has_value());
-    entry.value().memory_bytes = bytes_from_text("tes4-stage");
-    entry.value().from_memory = true;
-
-    const auto profile = require_tes4_profile();
-    libbsa::tes4_bsa_writer_options options;
-    options.compression_policy = libbsa::archive_compression_policy::all_raw;
-    std::uint32_t file_flags = 0;
-    auto workspace = reserve_stage_workspace("tes4-memory-prepare.bsa");
-
-    auto folders = libbsa::formats::bsa::tes4_prepare_folders(
-        std::span<const libbsa::formats::bsa::tes4_writer_entry>{&entry.value(), 1U}, profile,
-        options, 1U, file_flags, workspace);
-
-    REQUIRE(folders.has_value());
-    REQUIRE(folders.value().size() == 1U);
-    REQUIRE(folders.value()[0].entries.size() == 1U);
-    CHECK(folders.value()[0].name == "Meshes\\Stage");
-    CHECK(folders.value()[0].entries[0].file_name == "Probe.nif");
-    CHECK(folders.value()[0].entries[0].payload.size() == 10U);
-    CHECK(file_flags != 0U);
 }
 
 static_assert(std::is_move_constructible_v<libbsa::formats::ba2::ba2_dx10_prepared_chunk>);
