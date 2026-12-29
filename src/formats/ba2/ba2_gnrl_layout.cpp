@@ -5,6 +5,7 @@
 #include <detail/parser_primitives.hpp>
 #include <detail/payload_placement.hpp>
 
+#include <cstdint>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -93,11 +94,8 @@ result<ba2_gnrl_placement_plan> ba2_gnrl_plan_placements(
     auto accepted_payloads = std::move(placer).release();
     plan.payloads.reserve(accepted_payloads.size());
     for (auto& accepted : accepted_payloads) {
-        // Every accepted payload passed the UInt32 range check above before it
-        // was placed, so narrowing its size here cannot lose information.
-        const auto stored_size = static_cast<std::uint32_t>(accepted.payload.size());
         plan.payloads.push_back(
-            ba2_gnrl_payload_placement{accepted.offset, stored_size, std::move(accepted.payload)});
+            ba2_payload_placement{accepted.offset, std::move(accepted.payload)});
     }
 
     return plan;

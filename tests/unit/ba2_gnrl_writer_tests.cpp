@@ -732,6 +732,31 @@ TEST_CASE("BA2 GNRL writer stores lowercase extension FourCCs on disk",
     CHECK(found.value()->original_path == "Meshes\\Upper.NIF");
 }
 
+TEST_CASE("BA2 GNRL writer places payloads immediately past the header and record table",
+          "[unit][ba2_gnrl_writer][physical-layout]") {
+    const auto first = bytes_from_text("shared");
+    const auto second = bytes_from_text("second-entry");
+
+    for (const auto& [target, header_size, file_name] :
+         {std::tuple{libbsa::ba2_gnrl_target::fallout4, 24U, "payload-base-fo4.ba2"},
+          std::tuple{libbsa::ba2_gnrl_target::starfield_v2, 32U, "payload-base-sfv2.ba2"},
+          std::tuple{libbsa::ba2_gnrl_target::starfield_v3, 36U, "payload-base-sfv3.ba2"}}) {
+        const auto output = output_path(file_name);
+        libbsa::ba2_gnrl_writer writer{target, overwriting_raw_options()};
+        REQUIRE(writer.add_bytes("A/First.bin", first).has_value());
+        REQUIRE(writer.add_bytes("B/Second.bin", second).has_value());
+        REQUIRE(writer.write_to(output.string()).has_value());
+
+        const auto layout = read_physical_layout(output);
+        REQUIRE(layout.names == std::vector<std::string>{"A/First.bin", "B/Second.bin"});
+        REQUIRE(layout.records.size() == 2U);
+        const auto expected_base_offset = static_cast<std::uint64_t>(header_size) + (2U * 36U);
+        CHECK(layout.records[0].offset == expected_base_offset);
+        CHECK(layout.records[1].offset == expected_base_offset + first.size());
+        CHECK(layout.file_table_offset == layout.records[1].offset + second.size());
+    }
+}
+
 TEST_CASE("BA2 GNRL writer places mixed zero-length records at the current payload cursor",
           "[unit][ba2_gnrl_writer][physical-layout]") {
     const auto payload = bytes_from_text("physical payload");
@@ -768,6 +793,47 @@ TEST_CASE("BA2 GNRL writer places mixed zero-length records at the current paylo
     CHECK(opened.value().extract_bytes("Z/EmptyLast.bin").value() == empty);
 }
 
+TEST_CASE(
+    "BA2 GNRL writer shares one zero-length placement across a real payload when dedupe is enabled",
+    "[unit][ba2_gnrl_writer][dedupe][physical-layout]") {
+    const auto payload = bytes_from_text("physical payload");
+    const std::vector<std::byte> empty;
+    auto options = overwriting_raw_options();
+    options.deduplicate_payloads = true;
+    libbsa::ba2_gnrl_writer writer{libbsa::ba2_gnrl_target::fallout4, options};
+    REQUIRE(writer.add_bytes("A/EmptyFirst.bin", empty).has_value());
+    REQUIRE(writer.add_bytes("M/Payload.bin", payload).has_value());
+    REQUIRE(writer.add_bytes("Z/EmptyLast.bin", empty).has_value());
+
+    const auto output = output_path("mixed-zero-deduped-physical-layout.ba2");
+    REQUIRE(writer.write_to(output.string()).has_value());
+
+    const auto layout = read_physical_layout(output);
+    REQUIRE(layout.names ==
+            std::vector<std::string>{"A/EmptyFirst.bin", "M/Payload.bin", "Z/EmptyLast.bin"});
+    REQUIRE(layout.records.size() == 3U);
+    const auto expected_base_offset = static_cast<std::uint64_t>(24U) + (3U * 36U);
+    CHECK(layout.records[0].packed_size == 0U);
+    CHECK(layout.records[0].raw_size == 0U);
+    CHECK(layout.records[1].packed_size == 0U);
+    CHECK(layout.records[1].raw_size == payload.size());
+    CHECK(layout.records[2].packed_size == 0U);
+    CHECK(layout.records[2].raw_size == 0U);
+    // Sharing outranks the cursor rule: the trailing empty record inherits the
+    // leading empty record's location rather than taking the cursor it would
+    // have been placed at, matching FindPackedData under ShareData.
+    CHECK(layout.records[0].offset == expected_base_offset);
+    CHECK(layout.records[1].offset == expected_base_offset);
+    CHECK(layout.records[2].offset == layout.records[0].offset);
+    CHECK(layout.file_table_offset == layout.records[1].offset + payload.size());
+
+    auto opened = libbsa::archive_reader::open(output.string());
+    REQUIRE(opened.has_value());
+    CHECK(opened.value().extract_bytes("A/EmptyFirst.bin").value() == empty);
+    CHECK(opened.value().extract_bytes("M/Payload.bin").value() == payload);
+    CHECK(opened.value().extract_bytes("Z/EmptyLast.bin").value() == empty);
+}
+
 TEST_CASE("BA2 GNRL writer starts the filename table at the zero-only payload location",
           "[unit][ba2_gnrl_writer][physical-layout]") {
     const std::vector<std::byte> empty;
@@ -783,6 +849,37 @@ TEST_CASE("BA2 GNRL writer starts the filename table at the zero-only payload lo
     const auto layout = read_physical_layout(output);
     REQUIRE(layout.records.size() == 2U);
     for (const auto& record : layout.records) {
+        CHECK(record.offset == layout.file_table_offset);
+        CHECK(record.packed_size == 0U);
+        CHECK(record.raw_size == 0U);
+    }
+
+    auto opened = libbsa::archive_reader::open(output.string());
+    REQUIRE(opened.has_value());
+    CHECK(opened.value().extract_bytes("A/Empty.bin").value() == empty);
+    CHECK(opened.value().extract_bytes("B/AlsoEmpty.bin").value() == empty);
+}
+
+TEST_CASE(
+    "BA2 GNRL writer shares one zero-only placement at the filename table when dedupe is enabled",
+    "[unit][ba2_gnrl_writer][dedupe][physical-layout]") {
+    const std::vector<std::byte> empty;
+    auto options = overwriting_raw_options();
+    options.deduplicate_payloads = true;
+    libbsa::ba2_gnrl_writer writer{libbsa::ba2_gnrl_target::fallout4, options};
+    REQUIRE(writer.add_bytes("A/Empty.bin", empty).has_value());
+    REQUIRE(writer.add_bytes("B/AlsoEmpty.bin", empty).has_value());
+
+    const auto output = output_path("zero-only-deduped-physical-layout.ba2");
+    REQUIRE(writer.write_to(output.string()).has_value());
+
+    const auto layout = read_physical_layout(output);
+    REQUIRE(layout.names == std::vector<std::string>{"A/Empty.bin", "B/AlsoEmpty.bin"});
+    REQUIRE(layout.records.size() == 2U);
+    const auto expected_base_offset = static_cast<std::uint64_t>(24U) + (2U * 36U);
+    CHECK(layout.file_table_offset == expected_base_offset);
+    for (const auto& record : layout.records) {
+        CHECK(record.offset == expected_base_offset);
         CHECK(record.offset == layout.file_table_offset);
         CHECK(record.packed_size == 0U);
         CHECK(record.raw_size == 0U);
@@ -848,8 +945,9 @@ TEST_CASE(
         auto written = writer.write_to(output.string());
         REQUIRE(written.has_value());
 
-        require_raw_round_trip(output, {{"Meshes/MixedCase/Alpha.nif", bytes, 0x0010'0100U}}, version,
-                               libbsa::archive_variant::starfield, 1U, 0U, compression_method);
+        require_raw_round_trip(output, {{"Meshes/MixedCase/Alpha.nif", bytes, 0x0010'0100U}},
+                               version, libbsa::archive_variant::starfield, 1U, 0U,
+                               compression_method);
     }
 }
 
@@ -918,12 +1016,12 @@ TEST_CASE(
         auto written = writer.write_to(output.string());
         REQUIRE(written.has_value());
 
-        require_compressed_round_trip(output, {{"NoExtensionInference/Generic.bin", bytes, 0x0010'0100U}},
-                                      test_case.version,
-                                      test_case.target == libbsa::ba2_gnrl_target::fallout4
-                                          ? libbsa::archive_variant::fallout4
-                                          : libbsa::archive_variant::starfield,
-                                      test_case.compression_method, test_case.expected_compression);
+        require_compressed_round_trip(
+            output, {{"NoExtensionInference/Generic.bin", bytes, 0x0010'0100U}}, test_case.version,
+            test_case.target == libbsa::ba2_gnrl_target::fallout4
+                ? libbsa::archive_variant::fallout4
+                : libbsa::archive_variant::starfield,
+            test_case.compression_method, test_case.expected_compression);
     }
 }
 

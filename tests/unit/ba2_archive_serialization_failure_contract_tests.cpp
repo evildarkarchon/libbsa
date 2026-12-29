@@ -131,7 +131,7 @@ libbsa::formats::ba2::ba2_dx10_placement_plan invalid_dx10_plan() {
         1U,
         71U,
         0x0801U,
-        {{2U, 3U, 0U, 1U, libbsa::detail::compression_method::zlib, 1U}},
+        {{2U, 3U, 0U, 1U, 1U}},
     });
     plan.filename_table_offset = 72U;
     return plan;
@@ -274,8 +274,8 @@ TEST_CASE("BA2 Archive Serialization rejects GNRL payload references at each rec
         0U,
     };
     plan.records = {record, record};
-    plan.payloads.push_back(libbsa::formats::ba2::ba2_gnrl_payload_placement{
-        96U, 2U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xA1, 0xA2}))});
+    plan.payloads.push_back(libbsa::formats::ba2::ba2_payload_placement{
+        96U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xA1, 0xA2}))});
     plan.filename_table_offset = 98U;
 
     // The concrete Placement Plan owns a std::vector of non-trivial records, so
@@ -336,8 +336,7 @@ TEST_CASE("BA2 Archive Serialization rejects GNRL payload references at each rec
 
 TEST_CASE("BA2 Archive Serialization rejects DX10 chunk-count mismatch before the affected record",
           "[unit][ba2_archive_serialization][failure-contract][dx10][partial-output]") {
-    const libbsa::formats::ba2::ba2_dx10_placed_chunk chunk{
-        1U, 1U, 0U, 0U, libbsa::detail::compression_method::zlib, 0U};
+    const libbsa::formats::ba2::ba2_dx10_placed_chunk chunk{1U, 1U, 0U, 0U, 0U};
     const libbsa::formats::ba2::ba2_dx10_placed_record complete_record{
         "Textures/Complete.dds",
         {std::byte{0x64}, std::byte{0x64}, std::byte{0x73}, std::byte{0x00}},
@@ -358,8 +357,8 @@ TEST_CASE("BA2 Archive Serialization rejects DX10 chunk-count mismatch before th
 
     libbsa::formats::ba2::ba2_dx10_placement_plan plan;
     plan.records = {complete_record, std::move(mismatched_record)};
-    plan.payloads.push_back(libbsa::formats::ba2::ba2_dx10_payload_placement{
-        144U, 1U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xC1}))});
+    plan.payloads.push_back(libbsa::formats::ba2::ba2_payload_placement{
+        144U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xC1}))});
     plan.filename_table_offset = 145U;
     const auto output = failure_output_path("dx10-chunk-count-second-record.ba2");
 
@@ -393,10 +392,8 @@ TEST_CASE("BA2 Archive Serialization rejects DX10 chunk-count mismatch before th
 
 TEST_CASE("BA2 Archive Serialization rejects DX10 payload references as each chunk is reached",
           "[unit][ba2_archive_serialization][failure-contract][dx10][partial-output]") {
-    const libbsa::formats::ba2::ba2_dx10_placed_chunk first_chunk{
-        2U, 3U, 0U, 1U, libbsa::detail::compression_method::zlib, 0U};
-    const libbsa::formats::ba2::ba2_dx10_placed_chunk second_chunk{
-        2U, 3U, 2U, 3U, libbsa::detail::compression_method::zlib, 0U};
+    const libbsa::formats::ba2::ba2_dx10_placed_chunk first_chunk{2U, 3U, 0U, 1U, 0U};
+    const libbsa::formats::ba2::ba2_dx10_placed_chunk second_chunk{2U, 3U, 2U, 3U, 0U};
 
     libbsa::formats::ba2::ba2_dx10_placement_plan plan;
     plan.records.push_back(libbsa::formats::ba2::ba2_dx10_placed_record{
@@ -413,8 +410,8 @@ TEST_CASE("BA2 Archive Serialization rejects DX10 payload references as each chu
         0x0801U,
         {first_chunk, second_chunk},
     });
-    plan.payloads.push_back(libbsa::formats::ba2::ba2_dx10_payload_placement{
-        96U, 2U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xC1, 0xC2}))});
+    plan.payloads.push_back(libbsa::formats::ba2::ba2_payload_placement{
+        96U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xC1, 0xC2}))});
     plan.filename_table_offset = 98U;
 
     // As for GNRL, the concrete vector cannot safely exercise a UInt32 count
@@ -489,11 +486,10 @@ TEST_CASE("BA2 Archive Serialization validates filename lengths after every Stor
             3U,
             0U,
         });
-        plan.payloads.push_back(libbsa::formats::ba2::ba2_gnrl_payload_placement{
-            60U, 2U,
-            libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xA1, 0xA2}))});
-        plan.payloads.push_back(libbsa::formats::ba2::ba2_gnrl_payload_placement{
-            62U, 1U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xB1}))});
+        plan.payloads.push_back(libbsa::formats::ba2::ba2_payload_placement{
+            60U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xA1, 0xA2}))});
+        plan.payloads.push_back(libbsa::formats::ba2::ba2_payload_placement{
+            62U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xB1}))});
         plan.filename_table_offset = 63U;
         const auto output = failure_output_path("gnrl-oversized-filename.ba2");
 
@@ -587,13 +583,12 @@ TEST_CASE("BA2 Archive Serialization validates filename lengths after every Stor
             1U,
             71U,
             0x0801U,
-            {{2U, 3U, 0U, 1U, libbsa::detail::compression_method::zlib, 0U}},
+            {{2U, 3U, 0U, 1U, 0U}},
         });
-        plan.payloads.push_back(libbsa::formats::ba2::ba2_dx10_payload_placement{
-            72U, 2U,
-            libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xC1, 0xC2}))});
-        plan.payloads.push_back(libbsa::formats::ba2::ba2_dx10_payload_placement{
-            74U, 1U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xD1}))});
+        plan.payloads.push_back(libbsa::formats::ba2::ba2_payload_placement{
+            72U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xC1, 0xC2}))});
+        plan.payloads.push_back(libbsa::formats::ba2::ba2_payload_placement{
+            74U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xD1}))});
         plan.filename_table_offset = 75U;
         const auto output = failure_output_path("dx10-oversized-filename.ba2");
 
@@ -716,10 +711,10 @@ TEST_CASE("BA2 Archive Serialization propagates Stored Payload failures unchange
             1U,
             0U,
         });
-        plan.payloads.push_back(libbsa::formats::ba2::ba2_gnrl_payload_placement{
-            60U, 1U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xA1}))});
+        plan.payloads.push_back(libbsa::formats::ba2::ba2_payload_placement{
+            60U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xA1}))});
         plan.payloads.push_back(
-            libbsa::formats::ba2::ba2_gnrl_payload_placement{61U, 3U, std::move(missing)});
+            libbsa::formats::ba2::ba2_payload_placement{61U, std::move(missing)});
         plan.filename_table_offset = 64U;
         const auto output = failure_output_path("gnrl-stored-payload-failure.ba2");
 
@@ -824,12 +819,12 @@ TEST_CASE("BA2 Archive Serialization propagates Stored Payload failures unchange
             1U,
             71U,
             0x0801U,
-            {{1U, 1U, 0U, 0U, libbsa::detail::compression_method::zlib, 0U}},
+            {{1U, 1U, 0U, 0U, 0U}},
         });
-        plan.payloads.push_back(libbsa::formats::ba2::ba2_dx10_payload_placement{
-            72U, 1U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xC1}))});
+        plan.payloads.push_back(libbsa::formats::ba2::ba2_payload_placement{
+            72U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xC1}))});
         plan.payloads.push_back(
-            libbsa::formats::ba2::ba2_dx10_payload_placement{73U, 3U, std::move(missing)});
+            libbsa::formats::ba2::ba2_payload_placement{73U, std::move(missing)});
         plan.filename_table_offset = 76U;
         const auto output = failure_output_path("dx10-stored-payload-failure.ba2");
 

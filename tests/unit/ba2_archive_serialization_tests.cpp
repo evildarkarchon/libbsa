@@ -11,8 +11,22 @@
 #include <fstream>
 #include <initializer_list>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
+
+template <typename T>
+concept has_stored_size_member = requires(const T& value) { value.stored_size; };
+
+template <typename T>
+concept has_compression_member = requires(const T& value) { value.compression; };
+
+static_assert(std::is_same_v<decltype(libbsa::formats::ba2::ba2_gnrl_placement_plan::payloads),
+                             std::vector<libbsa::formats::ba2::ba2_payload_placement>>);
+static_assert(std::is_same_v<decltype(libbsa::formats::ba2::ba2_dx10_placement_plan::payloads),
+                             std::vector<libbsa::formats::ba2::ba2_payload_placement>>);
+static_assert(!has_stored_size_member<libbsa::formats::ba2::ba2_payload_placement>);
+static_assert(!has_compression_member<libbsa::formats::ba2::ba2_dx10_placed_chunk>);
 
 namespace {
 
@@ -89,11 +103,10 @@ TEST_CASE("BA2 Archive Serialization emits complete GNRL bytes in Placement Plan
          3U,
          1U},
     };
-    plan.payloads.push_back(libbsa::formats::ba2::ba2_gnrl_payload_placement{
-        144U, 2U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xA1, 0xA2}))});
-    plan.payloads.push_back(libbsa::formats::ba2::ba2_gnrl_payload_placement{
-        146U, 3U,
-        libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xB1, 0xB2, 0xB3}))});
+    plan.payloads.push_back(libbsa::formats::ba2::ba2_payload_placement{
+        144U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xA1, 0xA2}))});
+    plan.payloads.push_back(libbsa::formats::ba2::ba2_payload_placement{
+        146U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xB1, 0xB2, 0xB3}))});
     plan.filename_table_offset = 149U;
 
     const auto profile = require_gnrl_profile(libbsa::ba2_gnrl_target::starfield_v3);
@@ -319,8 +332,7 @@ TEST_CASE("BA2 Archive Serialization emits complete DX10 bytes in Placement Plan
          3U,
          28U,
          2048U,
-         {{2U, 5U, 0U, 1U, libbsa::detail::compression_method::zlib, 1U},
-          {0U, 3U, 2U, 2U, libbsa::detail::compression_method::zlib, 0U}}},
+         {{2U, 5U, 0U, 1U, 1U}, {0U, 3U, 2U, 2U, 0U}}},
         {"Textures/B.dds",
          {std::byte{0x64}, std::byte{0x64}, std::byte{0x73}, std::byte{0x00}},
          0x0102'0304U,
@@ -332,13 +344,12 @@ TEST_CASE("BA2 Archive Serialization emits complete DX10 bytes in Placement Plan
          1U,
          71U,
          2049U,
-         {{2U, 5U, 0U, 0U, libbsa::detail::compression_method::zlib, 1U}}},
+         {{2U, 5U, 0U, 0U, 1U}}},
     };
-    plan.payloads.push_back(libbsa::formats::ba2::ba2_dx10_payload_placement{
-        156U, 3U,
-        libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xC1, 0xC2, 0xC3}))});
-    plan.payloads.push_back(libbsa::formats::ba2::ba2_dx10_payload_placement{
-        159U, 2U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xD1, 0xD2}))});
+    plan.payloads.push_back(libbsa::formats::ba2::ba2_payload_placement{
+        156U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xC1, 0xC2, 0xC3}))});
+    plan.payloads.push_back(libbsa::formats::ba2::ba2_payload_placement{
+        159U, libbsa::detail::stored_payload::from_owned_bytes(literal_bytes({0xD1, 0xD2}))});
     plan.filename_table_offset = 161U;
 
     const auto profile = require_dx10_profile(libbsa::ba2_dx10_target::starfield_v3);
