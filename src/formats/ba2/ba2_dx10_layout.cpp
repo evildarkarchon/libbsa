@@ -179,7 +179,6 @@ result<ba2_dx10_placement_plan> ba2_dx10_plan_placements(
                 chunk.raw_size,
                 chunk.start_mip,
                 chunk.end_mip,
-                chunk.compression,
                 payload_index,
             });
         }
@@ -199,9 +198,8 @@ result<ba2_dx10_placement_plan> ba2_dx10_plan_placements(
     auto accepted_payloads = std::move(placer).release();
     plan.payloads.reserve(accepted_payloads.size());
     for (auto& accepted : accepted_payloads) {
-        const auto stored_size = accepted.payload.size();
         plan.payloads.push_back(
-            ba2_dx10_payload_placement{accepted.offset, stored_size, std::move(accepted.payload)});
+            ba2_payload_placement{accepted.offset, std::move(accepted.payload)});
     }
 
     // Names are read from the placed records because `entries` has had its paths

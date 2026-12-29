@@ -1,10 +1,7 @@
 #include "formats/ba2/ba2_constants.hpp"
-#include "formats/ba2/ba2_archive_serialization.hpp"
 #include "formats/ba2/ba2_dx10_layout.hpp"
 #include "formats/ba2/ba2_dx10_prepare.hpp"
 #include "formats/ba2/ba2_dx10_writer.hpp"
-#include "formats/ba2/ba2_gnrl_layout.hpp"
-#include "formats/ba2/ba2_gnrl_prepare.hpp"
 #include "formats/ba2/ba2_profile.hpp"
 #include "formats/bsa/tes3_bsa_layout.hpp"
 #include "formats/bsa/tes3_bsa_prepare.hpp"
@@ -187,28 +184,6 @@ libbsa::formats::ba2::ba2_profile require_dx10_profile(
     auto profile = libbsa::formats::ba2::make_ba2_profile_for_dx10_writer(target, options);
     REQUIRE(profile.has_value());
     return profile.value();
-}
-
-libbsa::formats::ba2::ba2_gnrl_prepared_entry ba2_gnrl_memory_stage_entry(
-    std::vector<std::byte> bytes) {
-    const auto raw_size = static_cast<std::uint32_t>(bytes.size());
-    return libbsa::formats::ba2::ba2_gnrl_prepared_entry{
-        "Meshes/Stage.bin",
-        "meshes/stage.bin",
-        {std::byte{0x62}, std::byte{0x69}, std::byte{0x6E}, std::byte{0x00}},
-        0U,
-        0U,
-        0U,
-        0U,
-        raw_size,
-        libbsa::detail::stored_payload::from_owned_bytes(std::move(bytes))};
-}
-
-libbsa::detail::finalization_workspace reserve_stage_workspace(std::string output_name) {
-    auto workspace = libbsa::detail::finalization_workspace::reserve(
-        stage_output_path(std::move(output_name)), "writer stage test");
-    REQUIRE(workspace.has_value());
-    return std::move(workspace).value();
 }
 
 std::vector<std::byte> repeated_bytes(std::size_t size, std::uint8_t seed) {
@@ -463,258 +438,6 @@ TEST_CASE("tes3 writer serialization rejects a payload span that will not fit a 
     // Metadata is assembled before the output stream is opened, so a rejected
     // span leaves no partial archive behind.
     CHECK_FALSE(std::filesystem::exists(output_path));
-}
-
-TEST_CASE("ba2 gnrl writer preparation stage prepares minimal memory entries",
-          "[unit][writer-stage][ba2_gnrl_writer]") {
-    auto entry = libbsa::formats::ba2::ba2_gnrl_make_writer_entry("Meshes\\Stage\\Probe.bin", {});
-    REQUIRE(entry.has_value());
-    entry.value().memory_bytes = bytes_from_text("ba2-stage");
-    entry.value().from_memory = true;
-
-    libbsa::ba2_gnrl_writer_options options;
-    options.compression = libbsa::archive_compression_policy::all_raw;
-    const auto profile = require_gnrl_profile(libbsa::ba2_gnrl_target::fallout4, options);
-    auto workspace = reserve_stage_workspace("ba2-gnrl-memory-prepare.ba2");
-    auto prepared = libbsa::formats::ba2::ba2_gnrl_prepare_entries(
-        profile, options,
-        std::span<const libbsa::formats::ba2::ba2_gnrl_writer_entry>{&entry.value(), 1U}, 1U,
-        workspace);
-
-    REQUIRE(prepared.has_value());
-    REQUIRE(prepared.value().size() == 1U);
-    CHECK(prepared.value()[0].archive_path_original == "Meshes/Stage/Probe.bin");
-    CHECK(prepared.value()[0].raw_size == 9U);
-    CHECK(prepared.value()[0].payload.size() == 9U);
-    CHECK(prepared.value()[0].extension[0] == std::byte{0x62});
-}
-
-TEST_CASE("ba2 gnrl writer layout wires the payload placer to this family",
-          "[unit][writer-stage][ba2_gnrl_writer][payload_placement]") {
-    // The sharing rule itself is covered once at the Payload Placement module's
-    // own interface. What has to be proven here is only that GNRL hands the
-    // module the right family-specific construction values, because a wrong base
-    // offset or a wrong policy is a mistake this family made.
-    //
-    // The module's diagnostic label is deliberately not asserted here: its only
-    // labelled diagnostic is a 64-bit payload span overflow, and GNRL rejects any
-    // stored size above UInt32 before a placement happens, so no reachable input
-    // to this function can produce it. That the label is echoed at all is proven
-    // at the module seam.
-    const auto payload = bytes_from_text("shared");
-    const auto profile = require_gnrl_profile();
-
-    SECTION("the payload area starts past the header and record table") {
-        std::vector<libbsa::formats::ba2::ba2_gnrl_prepared_entry> entries;
-        entries.push_back(ba2_gnrl_memory_stage_entry(payload));
-        entries.push_back(ba2_gnrl_memory_stage_entry(bytes_from_text("second")));
-
-        auto plan =
-            libbsa::formats::ba2::ba2_gnrl_plan_placements(std::move(entries), profile, false);
-
-        REQUIRE(plan.has_value());
-        REQUIRE(plan.value().payloads.size() == 2U);
-        const auto expected_base_offset =
-            profile.header_size() + (2U * libbsa::formats::ba2::ba2_gnrl_record_size);
-        CHECK(plan.value().payloads[0].offset == expected_base_offset);
-        CHECK(plan.value().payloads[1].offset == expected_base_offset + payload.size());
-    }
-
-    SECTION("the dedupe flag selects the placer's sharing policy") {
-        std::vector<libbsa::formats::ba2::ba2_gnrl_prepared_entry> distinct;
-        distinct.push_back(ba2_gnrl_memory_stage_entry(payload));
-        distinct.push_back(ba2_gnrl_memory_stage_entry(payload));
-        auto distinct_plan =
-            libbsa::formats::ba2::ba2_gnrl_plan_placements(std::move(distinct), profile, false);
-
-        REQUIRE(distinct_plan.has_value());
-        REQUIRE(distinct_plan.value().records.size() == 2U);
-        REQUIRE(distinct_plan.value().payloads.size() == 2U);
-        CHECK(distinct_plan.value().records[0].payload_index == 0U);
-        CHECK(distinct_plan.value().records[1].payload_index == 1U);
-        CHECK(distinct_plan.value().payloads[0].offset != distinct_plan.value().payloads[1].offset);
-
-        std::vector<libbsa::formats::ba2::ba2_gnrl_prepared_entry> deduped;
-        deduped.push_back(ba2_gnrl_memory_stage_entry(payload));
-        deduped.push_back(ba2_gnrl_memory_stage_entry(payload));
-        auto deduped_plan =
-            libbsa::formats::ba2::ba2_gnrl_plan_placements(std::move(deduped), profile, true);
-
-        REQUIRE(deduped_plan.has_value());
-        REQUIRE(deduped_plan.value().records.size() == 2U);
-        REQUIRE(deduped_plan.value().payloads.size() == 1U);
-        CHECK(deduped_plan.value().records[0].payload_index == 0U);
-        CHECK(deduped_plan.value().records[1].payload_index == 0U);
-        CHECK(deduped_plan.value().filename_table_offset <
-              distinct_plan.value().filename_table_offset);
-    }
-}
-
-TEST_CASE("ba2 gnrl writer layout preserves the first occurrence as the shared placement",
-          "[unit][writer-stage][ba2_gnrl_writer][dedupe]") {
-    const auto profile = require_gnrl_profile();
-    const auto shared = bytes_from_text("shared");
-    const auto unique = bytes_from_text("different");
-    std::vector<libbsa::formats::ba2::ba2_gnrl_prepared_entry> entries;
-    entries.push_back(ba2_gnrl_memory_stage_entry(shared));
-    entries.push_back(ba2_gnrl_memory_stage_entry(unique));
-    entries.push_back(ba2_gnrl_memory_stage_entry(shared));
-
-    auto plan = libbsa::formats::ba2::ba2_gnrl_plan_placements(std::move(entries), profile, true);
-
-    REQUIRE(plan.has_value());
-    REQUIRE(plan.value().records.size() == 3U);
-    REQUIRE(plan.value().payloads.size() == 2U);
-    CHECK(plan.value().records[0].payload_index == 0U);
-    CHECK(plan.value().records[1].payload_index == 1U);
-    CHECK(plan.value().records[2].payload_index == 0U);
-    CHECK(plan.value().payloads[1].offset == plan.value().payloads[0].offset + shared.size());
-    // The filename table takes the payload cursor after the final placement, so
-    // a shared third record must not have moved it.
-    CHECK(plan.value().filename_table_offset == plan.value().payloads[1].offset + unique.size());
-}
-
-TEST_CASE("ba2 gnrl writer layout keeps zero-length records at the current payload cursor",
-          "[unit][writer-stage][ba2_gnrl_writer][physical-layout]") {
-    const auto profile = require_gnrl_profile();
-    const auto payload = bytes_from_text("physical");
-
-    SECTION("zero-length records mixed around a real payload") {
-        std::vector<libbsa::formats::ba2::ba2_gnrl_prepared_entry> entries;
-        entries.push_back(ba2_gnrl_memory_stage_entry({}));
-        entries.push_back(ba2_gnrl_memory_stage_entry(payload));
-        entries.push_back(ba2_gnrl_memory_stage_entry({}));
-
-        auto plan =
-            libbsa::formats::ba2::ba2_gnrl_plan_placements(std::move(entries), profile, false);
-
-        REQUIRE(plan.has_value());
-        REQUIRE(plan.value().records.size() == 3U);
-        REQUIRE(plan.value().payloads.size() == 3U);
-        CHECK(plan.value().records[0].payload_index == 0U);
-        CHECK(plan.value().records[1].payload_index == 1U);
-        CHECK(plan.value().records[2].payload_index == 2U);
-        CHECK(plan.value().payloads[0].stored_size == 0U);
-        CHECK(plan.value().payloads[1].stored_size == payload.size());
-        CHECK(plan.value().payloads[2].stored_size == 0U);
-        // BSArchPro's PackData records the write cursor as it stands when the
-        // entry is packed, so an empty entry ahead of every payload shares the
-        // first payload location while one behind a payload trails it.
-        CHECK(plan.value().payloads[0].offset == plan.value().payloads[1].offset);
-        CHECK(plan.value().payloads[2].offset == plan.value().payloads[1].offset + payload.size());
-        CHECK(plan.value().filename_table_offset == plan.value().payloads[2].offset);
-    }
-
-    SECTION("deduplication shares one zero-length placement across a real payload") {
-        std::vector<libbsa::formats::ba2::ba2_gnrl_prepared_entry> entries;
-        entries.push_back(ba2_gnrl_memory_stage_entry({}));
-        entries.push_back(ba2_gnrl_memory_stage_entry(payload));
-        entries.push_back(ba2_gnrl_memory_stage_entry({}));
-
-        auto plan =
-            libbsa::formats::ba2::ba2_gnrl_plan_placements(std::move(entries), profile, true);
-
-        REQUIRE(plan.has_value());
-        REQUIRE(plan.value().records.size() == 3U);
-        // Sharing outranks the cursor rule: the trailing empty record inherits
-        // the leading empty record's location rather than taking the cursor it
-        // would have been placed at, matching FindPackedData under ShareData.
-        REQUIRE(plan.value().payloads.size() == 2U);
-        CHECK(plan.value().records[0].payload_index == 0U);
-        CHECK(plan.value().records[1].payload_index == 1U);
-        CHECK(plan.value().records[2].payload_index == 0U);
-        CHECK(plan.value().payloads[0].offset == plan.value().payloads[1].offset);
-        CHECK(plan.value().filename_table_offset ==
-              plan.value().payloads[1].offset + payload.size());
-    }
-
-    SECTION("a zero-only archive has distinct placements without deduplication") {
-        std::vector<libbsa::formats::ba2::ba2_gnrl_prepared_entry> entries;
-        entries.push_back(ba2_gnrl_memory_stage_entry({}));
-        entries.push_back(ba2_gnrl_memory_stage_entry({}));
-
-        auto plan =
-            libbsa::formats::ba2::ba2_gnrl_plan_placements(std::move(entries), profile, false);
-
-        REQUIRE(plan.has_value());
-        REQUIRE(plan.value().records.size() == 2U);
-        REQUIRE(plan.value().payloads.size() == 2U);
-        CHECK(plan.value().records[0].payload_index == 0U);
-        CHECK(plan.value().records[1].payload_index == 1U);
-        CHECK(plan.value().payloads[0].offset == plan.value().filename_table_offset);
-        CHECK(plan.value().payloads[1].offset == plan.value().filename_table_offset);
-    }
-
-    SECTION("a zero-only archive shares one exact placement with deduplication") {
-        std::vector<libbsa::formats::ba2::ba2_gnrl_prepared_entry> entries;
-        entries.push_back(ba2_gnrl_memory_stage_entry({}));
-        entries.push_back(ba2_gnrl_memory_stage_entry({}));
-
-        auto plan =
-            libbsa::formats::ba2::ba2_gnrl_plan_placements(std::move(entries), profile, true);
-
-        REQUIRE(plan.has_value());
-        REQUIRE(plan.value().records.size() == 2U);
-        REQUIRE(plan.value().payloads.size() == 1U);
-        CHECK(plan.value().records[0].payload_index == 0U);
-        CHECK(plan.value().records[1].payload_index == 0U);
-        CHECK(plan.value().payloads[0].offset == plan.value().filename_table_offset);
-    }
-}
-
-TEST_CASE("ba2 gnrl writer serialization uses snapshots after original sources change",
-          "[unit][writer-stage][ba2_gnrl_writer][snapshot]") {
-    const auto payload = bytes_from_text("ba2 gnrl raw snapshot payload");
-    const auto modified_source = stage_output_path("ba2-gnrl-snapshot-modified.bin");
-    const auto deleted_source = stage_output_path("ba2-gnrl-snapshot-deleted.bin");
-    write_stage_binary_file(modified_source, payload);
-    write_stage_binary_file(deleted_source, payload);
-
-    std::vector<libbsa::formats::ba2::ba2_gnrl_writer_entry> entries;
-    for (const auto& [archive_path, source] :
-         std::array{std::pair{std::string_view{"Meshes/Snapshot/Modified.bin"}, modified_source},
-                    std::pair{std::string_view{"Meshes/Snapshot/Deleted.bin"}, deleted_source}}) {
-        auto entry = libbsa::formats::ba2::ba2_gnrl_make_writer_entry(archive_path, {});
-        REQUIRE(entry.has_value());
-        entry.value().host_path = source.string();
-        entry.value().from_memory = false;
-        entries.push_back(std::move(entry).value());
-    }
-
-    libbsa::ba2_gnrl_writer_options options;
-    options.compression = libbsa::archive_compression_policy::all_raw;
-    options.deduplicate_payloads = true;
-    const auto profile = require_gnrl_profile(libbsa::ba2_gnrl_target::fallout4, options);
-    auto workspace = reserve_stage_workspace("ba2-gnrl-snapshot-stable-final.ba2");
-    auto prepared =
-        libbsa::formats::ba2::ba2_gnrl_prepare_entries(profile, options, entries, 2U, workspace);
-    REQUIRE(prepared.has_value());
-
-    write_stage_binary_file(modified_source, bytes_from_text("mutated original source"));
-    std::error_code removal_error;
-    REQUIRE(std::filesystem::remove(deleted_source, removal_error));
-
-    auto plan = libbsa::formats::ba2::ba2_gnrl_plan_placements(std::move(prepared).value(), profile,
-                                                               options.deduplicate_payloads);
-    REQUIRE(plan.has_value());
-    REQUIRE(plan.value().records.size() == 2U);
-    REQUIRE(plan.value().payloads.size() == 1U);
-    CHECK(plan.value().records[0].payload_index == plan.value().records[1].payload_index);
-
-    const auto output = stage_output_path("ba2-gnrl-snapshot-stable.ba2");
-    const libbsa::formats::ba2::ba2_stored_header_fields stored_header_fields{
-        options.starfield_unknown1,
-        options.starfield_unknown2,
-        options.starfield_compression_method,
-    };
-    auto serialized = libbsa::formats::ba2::serialize_ba2_archive(profile, stored_header_fields,
-                                                                  plan.value(), output);
-    REQUIRE(serialized.has_value());
-
-    auto opened = libbsa::archive_reader::open(output.string());
-    REQUIRE(opened.has_value());
-    CHECK(opened.value().extract_bytes("Meshes/Snapshot/Modified.bin").value() == payload);
-    CHECK(opened.value().extract_bytes("Meshes/Snapshot/Deleted.bin").value() == payload);
 }
 
 static_assert(std::is_move_constructible_v<libbsa::formats::ba2::ba2_dx10_prepared_chunk>);
@@ -1338,7 +1061,6 @@ TEST_CASE("ba2 dx10 writer layout supplies decode facts as Sharing Eligibility",
         CHECK(second.payload_index == 1U);
         CHECK(first.raw_size != second.raw_size);
         CHECK(first.packed_size == second.packed_size);
-        CHECK(first.compression == second.compression);
         CHECK(plan.value().payloads[1].offset == plan.value().payloads[0].offset + payload.size());
     }
 
@@ -1359,7 +1081,6 @@ TEST_CASE("ba2 dx10 writer layout supplies decode facts as Sharing Eligibility",
         CHECK(second.payload_index == 1U);
         CHECK(first.raw_size == second.raw_size);
         CHECK(first.packed_size != second.packed_size);
-        CHECK(first.compression == second.compression);
         CHECK(plan.value().payloads[1].offset == plan.value().payloads[0].offset + payload.size());
     }
 
@@ -1380,7 +1101,6 @@ TEST_CASE("ba2 dx10 writer layout supplies decode facts as Sharing Eligibility",
         CHECK(second.payload_index == 1U);
         CHECK(first.raw_size == second.raw_size);
         CHECK(first.packed_size == second.packed_size);
-        CHECK(first.compression != second.compression);
         CHECK(plan.value().payloads[1].offset == plan.value().payloads[0].offset + payload.size());
     }
 }

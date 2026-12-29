@@ -1,15 +1,12 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include "formats/ba2/ba2_archive_serialization.hpp"
-#include "formats/ba2/ba2_gnrl_layout.hpp"
-#include "formats/ba2/ba2_gnrl_prepare.hpp"
-#include "formats/ba2/ba2_profile.hpp"
-
-#include <detail/writer_publish.hpp>
+#include <detail/host_file.hpp>
+#include <detail/host_file_path.hpp>
 #include <detail/parallel_work.hpp>
+#include <detail/stored_payload.hpp>
+#include <detail/writer_publish.hpp>
 
 #include <libbsa/result.hpp>
-#include <libbsa/writer.hpp>
 
 #include <array>
 #include <atomic>
@@ -74,13 +71,26 @@ std::vector<std::byte> bytes_from_text(std::string_view text) {
     return bytes;
 }
 
-libbsa::formats::ba2::ba2_gnrl_writer_entry gnrl_disk_entry(
-    std::string_view archive_path, const std::filesystem::path& source_path) {
-    auto entry = libbsa::formats::ba2::ba2_gnrl_make_writer_entry(archive_path,
-                                                                  libbsa::ba2_gnrl_entry_options{});
-    REQUIRE(entry.has_value());
-    entry.value().host_path = source_path.string();
-    return std::move(entry).value();
+constexpr libbsa::detail::host_file_context writer_publish_snapshot_context{
+    "writer_publish test failed to open snapshot source",
+    "writer_publish test failed to inspect snapshot source",
+    "writer_publish test failed to read snapshot source",
+    "writer_publish test snapshot source changed",
+    "writer_publish test snapshot source",
+};
+
+libbsa::detail::stored_payload create_workspace_snapshot_payload(
+    const std::filesystem::path& source_path,
+    const libbsa::detail::finalization_workspace& workspace, std::size_t snapshot_identity) {
+    auto resolved = libbsa::detail::resolve_host_file_path(source_path.string());
+    REQUIRE(resolved.has_value());
+    auto opened = libbsa::detail::host_file_observation::open(resolved.value(),
+                                                              writer_publish_snapshot_context);
+    REQUIRE(opened.has_value());
+    auto payload = libbsa::detail::stored_payload::from_workspace_snapshot(
+        {}, std::move(opened).value(), workspace, snapshot_identity);
+    REQUIRE(payload.has_value());
+    return std::move(payload).value();
 }
 
 void write_binary_file(const std::filesystem::path& path, std::span<const std::byte> bytes) {
@@ -520,122 +530,76 @@ TEST_CASE("writer_publish cleanup failure never replaces the callback error",
 #endif
 }
 
-TEST_CASE("writer_publish cleans the workspace after every finalization stage failure",
+TEST_CASE("writer_publish cleans the workspace after callback failure",
           "[unit][writer_publish][publish][workspace]") {
-    libbsa::ba2_gnrl_writer_options options;
-    options.compression = libbsa::archive_compression_policy::all_raw;
-    auto gnrl_profile = libbsa::formats::ba2::make_ba2_profile_for_gnrl_writer(
-        libbsa::ba2_gnrl_target::fallout4, options);
-    REQUIRE(gnrl_profile.has_value());
-
-    SECTION("preparation error after an earlier disk snapshot") {
-        const auto source = output_path("preparation-source.bin");
-        const auto missing_source = source.parent_path() / "missing-source.bin";
-        const auto archive = output_path("preparation-failure.ba2");
-        write_binary_file(source, bytes_from_text("snapshotted before preparation failure"));
-        std::vector<libbsa::formats::ba2::ba2_gnrl_writer_entry> entries;
-        entries.push_back(gnrl_disk_entry("A/Valid.bin", source));
-        entries.push_back(gnrl_disk_entry("B/Missing.bin", missing_source));
+    SECTION("snapshot-only workspace state") {
+        const auto source = output_path("snapshot-only-source.bin");
+        const auto archive = output_path("snapshot-only-failure.ba2");
+        write_binary_file(source, bytes_from_text("snapshotted before callback failure"));
 
         std::filesystem::path observed_temp_dir;
-        std::optional<libbsa::error> stage_error;
+        const libbsa::error callback_error{libbsa::error_code::io_error,
+                                           "finalization callback failed after snapshot"};
         auto published = libbsa::detail::publish_writer_output(
-            archive, false, "BA2 GNRL writer",
+            archive, false, "test writer",
             [&](const libbsa::detail::finalization_workspace& workspace) -> libbsa::result<void> {
                 observed_temp_dir = workspace.temporary_archive_path().parent_path();
-                auto prepared = libbsa::formats::ba2::ba2_gnrl_prepare_entries(
-                    gnrl_profile.value(), options, entries, 1U, workspace);
-                REQUIRE_FALSE(prepared.has_value());
-                CHECK(std::filesystem::exists(workspace.snapshot_path(0U)));
-                stage_error = prepared.error();
-                return prepared.error();
-            });
-
-        REQUIRE_FALSE(published.has_value());
-        REQUIRE(stage_error.has_value());
-        CHECK(published.error().code == stage_error->code);
-        CHECK(published.error().message == stage_error->message);
-        CHECK_FALSE(std::filesystem::exists(archive));
-        CHECK_FALSE(std::filesystem::exists(observed_temp_dir));
-    }
-
-    SECTION("layout error after successful preparation") {
-        const auto source = output_path("layout-source.bin");
-        const auto archive = output_path("layout-failure.ba2");
-        write_binary_file(source, bytes_from_text("snapshotted before layout failure"));
-        std::vector<libbsa::formats::ba2::ba2_gnrl_writer_entry> entries;
-        entries.push_back(gnrl_disk_entry("A/Layout.bin", source));
-        auto dx10_profile = libbsa::formats::ba2::make_ba2_profile_for_dx10_writer(
-            libbsa::ba2_dx10_target::fallout4, libbsa::ba2_dx10_writer_options{});
-        REQUIRE(dx10_profile.has_value());
-
-        std::filesystem::path observed_temp_dir;
-        std::optional<libbsa::error> stage_error;
-        auto published = libbsa::detail::publish_writer_output(
-            archive, false, "BA2 GNRL writer",
-            [&](const libbsa::detail::finalization_workspace& workspace) -> libbsa::result<void> {
-                observed_temp_dir = workspace.temporary_archive_path().parent_path();
-                auto prepared = libbsa::formats::ba2::ba2_gnrl_prepare_entries(
-                    gnrl_profile.value(), options, entries, 1U, workspace);
-                REQUIRE(prepared.has_value());
+                auto snapshot_payload = create_workspace_snapshot_payload(source, workspace, 0U);
+                CHECK(snapshot_payload.size() > 0U);
                 REQUIRE(std::filesystem::exists(workspace.snapshot_path(0U)));
-
-                auto plan = libbsa::formats::ba2::ba2_gnrl_plan_placements(
-                    std::move(prepared).value(), dx10_profile.value(), false);
-                REQUIRE_FALSE(plan.has_value());
-                stage_error = plan.error();
-                return plan.error();
+                CHECK_FALSE(std::filesystem::exists(workspace.temporary_archive_path()));
+                return callback_error;
             });
 
         REQUIRE_FALSE(published.has_value());
-        REQUIRE(stage_error.has_value());
-        CHECK(published.error().code == stage_error->code);
-        CHECK(published.error().message == stage_error->message);
+        CHECK(published.error().code == callback_error.code);
+        CHECK(published.error().message == callback_error.message);
         CHECK_FALSE(std::filesystem::exists(archive));
         CHECK_FALSE(std::filesystem::exists(observed_temp_dir));
     }
 
-    SECTION("serialization error after the planned snapshot becomes unavailable") {
-        const auto source = output_path("serialization-source.bin");
-        const auto archive = output_path("serialization-failure.ba2");
-        write_binary_file(source, bytes_from_text("snapshotted before serialization failure"));
-        std::vector<libbsa::formats::ba2::ba2_gnrl_writer_entry> entries;
-        entries.push_back(gnrl_disk_entry("A/Serialization.bin", source));
+    SECTION("snapshot plus partial temporary archive state") {
+        const auto first_source = output_path("partial-temp-first-source.bin");
+        const auto second_source = output_path("partial-temp-second-source.bin");
+        const auto archive = output_path("partial-temp-failure.ba2");
+        write_binary_file(first_source, bytes_from_text("retained workspace snapshot"));
+        write_binary_file(second_source, bytes_from_text("missing second workspace snapshot"));
 
         std::filesystem::path observed_temp_dir;
-        std::optional<libbsa::error> stage_error;
+        std::optional<libbsa::error> callback_error;
         auto published = libbsa::detail::publish_writer_output(
-            archive, false, "BA2 GNRL writer",
+            archive, false, "test writer",
             [&](const libbsa::detail::finalization_workspace& workspace) -> libbsa::result<void> {
                 observed_temp_dir = workspace.temporary_archive_path().parent_path();
-                auto prepared = libbsa::formats::ba2::ba2_gnrl_prepare_entries(
-                    gnrl_profile.value(), options, entries, 1U, workspace);
-                REQUIRE(prepared.has_value());
-                auto plan = libbsa::formats::ba2::ba2_gnrl_plan_placements(
-                    std::move(prepared).value(), gnrl_profile.value(), false);
-                REQUIRE(plan.has_value());
+                auto retained_payload =
+                    create_workspace_snapshot_payload(first_source, workspace, 0U);
+                auto missing_payload =
+                    create_workspace_snapshot_payload(second_source, workspace, 1U);
+                REQUIRE(std::filesystem::exists(workspace.snapshot_path(0U)));
+                REQUIRE(std::filesystem::exists(workspace.snapshot_path(1U)));
 
                 std::error_code removal_error;
-                REQUIRE(std::filesystem::remove(workspace.snapshot_path(0U), removal_error));
+                REQUIRE(std::filesystem::remove(workspace.snapshot_path(1U), removal_error));
                 REQUIRE_FALSE(removal_error);
-                const libbsa::formats::ba2::ba2_stored_header_fields stored_header_fields{
-                    options.starfield_unknown1,
-                    options.starfield_unknown2,
-                    options.starfield_compression_method,
-                };
-                auto serialized = libbsa::formats::ba2::serialize_ba2_archive(
-                    gnrl_profile.value(), stored_header_fields, plan.value(),
-                    workspace.temporary_archive_path());
-                REQUIRE_FALSE(serialized.has_value());
+
+                std::ofstream temp_output{workspace.temporary_archive_path(),
+                                          std::ios::binary | std::ios::trunc};
+                REQUIRE(temp_output.good());
+                REQUIRE(retained_payload.emit(temp_output).has_value());
+                auto failed_emit = missing_payload.emit(temp_output);
+                temp_output.close();
+
+                REQUIRE_FALSE(failed_emit.has_value());
+                REQUIRE(std::filesystem::exists(workspace.snapshot_path(0U)));
                 REQUIRE(std::filesystem::exists(workspace.temporary_archive_path()));
-                stage_error = serialized.error();
-                return serialized.error();
+                callback_error = failed_emit.error();
+                return failed_emit.error();
             });
 
         REQUIRE_FALSE(published.has_value());
-        REQUIRE(stage_error.has_value());
-        CHECK(published.error().code == stage_error->code);
-        CHECK(published.error().message == stage_error->message);
+        REQUIRE(callback_error.has_value());
+        CHECK(published.error().code == callback_error->code);
+        CHECK(published.error().message == callback_error->message);
         CHECK_FALSE(std::filesystem::exists(archive));
         CHECK_FALSE(std::filesystem::exists(observed_temp_dir));
     }
