@@ -3,6 +3,7 @@
 #include "formats/bsa/bsa_archive_opening.hpp"
 #include "formats/bsa/tes4_bsa_parser.hpp"
 #include "formats/bsa/tes4_bsa_profile.hpp"
+#include "support/scoped_native_file_handle.hpp"
 
 #include <detail/host_file.hpp>
 
@@ -75,30 +76,6 @@ class temporary_archive final {
     std::filesystem::path path_;
 };
 
-/// Owns a real native handle so assertion failures cannot leave a sharing conflict behind.
-class scoped_handle final {
-   public:
-    /// Opens the existing fixture with the access and sharing contract under test.
-    scoped_handle(const std::filesystem::path& path, DWORD access, DWORD sharing)
-        : handle_{::CreateFileW(path.c_str(), access, sharing, nullptr, OPEN_EXISTING,
-                                FILE_ATTRIBUTE_NORMAL, nullptr)} {}
-
-    /// Releases any successfully opened native handle.
-    ~scoped_handle() {
-        if (handle_ != INVALID_HANDLE_VALUE) {
-            ::CloseHandle(handle_);
-        }
-    }
-
-    scoped_handle(const scoped_handle&) = delete;
-    scoped_handle& operator=(const scoped_handle&) = delete;
-
-    [[nodiscard]] bool valid() const noexcept { return handle_ != INVALID_HANDLE_VALUE; }
-
-   private:
-    HANDLE handle_;
-};
-
 constexpr auto supported_fixtures = std::to_array<std::string_view>(
     {"tes3_success.bsa", "tes4_v103.bsa", "tes4_v104.bsa", "tes4_v105.bsa"});
 
@@ -124,7 +101,7 @@ TEST_CASE("BSA Archive Opening rejects existing write or delete access despite p
             INFO("existing access=" << access);
             temporary_archive archive;
             archive.copy_generated(filename);
-            const scoped_handle conflicting_handle{
+            const libbsa::tests::scoped_native_file_handle conflicting_handle{
                 archive.path(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE};
             REQUIRE(conflicting_handle.valid());
 
@@ -142,7 +119,8 @@ TEST_CASE("BSA Archive Opening coexists with an existing native reader",
         INFO(filename);
         temporary_archive archive;
         archive.copy_generated(filename);
-        const scoped_handle existing_reader{archive.path(), GENERIC_READ, FILE_SHARE_READ};
+        const libbsa::tests::scoped_native_file_handle existing_reader{archive.path(), GENERIC_READ,
+                                                                       FILE_SHARE_READ};
         REQUIRE(existing_reader.valid());
 
         auto opened = libbsa::archive_reader::open(archive.path().string());
@@ -194,7 +172,8 @@ TEST_CASE("BSA Archive Opening releases its host session while the returned read
 
         // Exclusive write/delete access proves that metadata ownership does not
         // accidentally extend the stable session into the reader's lifetime.
-        const scoped_handle exclusive_writer{archive.path(), GENERIC_WRITE | DELETE, 0U};
+        const libbsa::tests::scoped_native_file_handle exclusive_writer{archive.path(),
+                                                                        GENERIC_WRITE | DELETE, 0U};
         REQUIRE(exclusive_writer.valid());
         auto entries = opened.value().entries();
         REQUIRE(entries.has_value());
@@ -217,7 +196,8 @@ TEST_CASE("BSA Archive Opening rejects every truncated fixed header and releases
 
             REQUIRE_FALSE(opened.has_value());
             CHECK(opened.error().code == libbsa::error_code::format_error);
-            const scoped_handle exclusive_writer{archive.path(), GENERIC_WRITE | DELETE, 0U};
+            const libbsa::tests::scoped_native_file_handle exclusive_writer{
+                archive.path(), GENERIC_WRITE | DELETE, 0U};
             CHECK(exclusive_writer.valid());
         }
     }
@@ -239,7 +219,8 @@ TEST_CASE("BSA Archive Opening reports unsupported TES4 versions before fixed he
 
         REQUIRE_FALSE(opened.has_value());
         CHECK(opened.error().code == libbsa::error_code::unsupported);
-        const scoped_handle exclusive_writer{archive.path(), GENERIC_WRITE | DELETE, 0U};
+        const libbsa::tests::scoped_native_file_handle exclusive_writer{archive.path(),
+                                                                        GENERIC_WRITE | DELETE, 0U};
         CHECK(exclusive_writer.valid());
     }
 }
@@ -265,7 +246,8 @@ TEST_CASE(
         REQUIRE(opened.has_value());
         CHECK_FALSE(opened.value().entries.empty());
 
-        const scoped_handle exclusive_writer{archive.path(), GENERIC_WRITE | DELETE, 0U};
+        const libbsa::tests::scoped_native_file_handle exclusive_writer{archive.path(),
+                                                                        GENERIC_WRITE | DELETE, 0U};
         CHECK(exclusive_writer.valid());
     }
 
@@ -280,7 +262,8 @@ TEST_CASE(
     auto opened = libbsa::formats::bsa::open_bsa_archive(std::move(observation).value());
     REQUIRE_FALSE(opened.has_value());
     CHECK(opened.error().code == libbsa::error_code::unsupported);
-    const scoped_handle exclusive_writer{invalid_archive.path(), GENERIC_WRITE | DELETE, 0U};
+    const libbsa::tests::scoped_native_file_handle exclusive_writer{invalid_archive.path(),
+                                                                    GENERIC_WRITE | DELETE, 0U};
     CHECK(exclusive_writer.valid());
 }
 

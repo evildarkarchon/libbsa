@@ -2,6 +2,7 @@
 
 #include "formats/ba2/ba2_archive_opening.hpp"
 #include "formats/ba2/ba2_constants.hpp"
+#include "support/scoped_native_file_handle.hpp"
 
 #include <detail/host_file.hpp>
 
@@ -143,30 +144,6 @@ void append_placeholder_gnrl_record(std::vector<std::byte>& bytes) {
     append_u32_le(bytes, 0U);
     append_u32_le(bytes, libbsa::formats::ba2::ba2_record_sentinel);
 }
-
-/// Owns a real native handle so assertion failures cannot leave a sharing conflict behind.
-class scoped_handle final {
-   public:
-    /// Opens the existing fixture with the access and sharing contract under test.
-    scoped_handle(const std::filesystem::path& path, DWORD access, DWORD sharing)
-        : handle_{::CreateFileW(path.c_str(), access, sharing, nullptr, OPEN_EXISTING,
-                                FILE_ATTRIBUTE_NORMAL, nullptr)} {}
-
-    /// Releases any successfully opened native handle.
-    ~scoped_handle() {
-        if (handle_ != INVALID_HANDLE_VALUE) {
-            ::CloseHandle(handle_);
-        }
-    }
-
-    scoped_handle(const scoped_handle&) = delete;
-    scoped_handle& operator=(const scoped_handle&) = delete;
-
-    [[nodiscard]] bool valid() const noexcept { return handle_ != INVALID_HANDLE_VALUE; }
-
-   private:
-    HANDLE handle_;
-};
 
 /// Diagnostics used when opening a direct Host File Observation in BA2 seam tests.
 constexpr libbsa::detail::host_file_context ba2_test_observation_context{
@@ -333,7 +310,8 @@ TEST_CASE("BA2 Archive Opening classifies every fixed-header truncation as forma
 
             REQUIRE_FALSE(opened.has_value());
             CHECK(opened.error().code == libbsa::error_code::format_error);
-            const scoped_handle exclusive_writer{archive.path(), GENERIC_WRITE | DELETE, 0U};
+            const libbsa::tests::scoped_native_file_handle exclusive_writer{
+                archive.path(), GENERIC_WRITE | DELETE, 0U};
             CHECK(exclusive_writer.valid());
         }
     }
@@ -353,7 +331,8 @@ TEST_CASE("BA2 Archive Opening preserves fixed-header error categories",
         auto opened = open_synthetic_ba2_observation(archive);
         REQUIRE_FALSE(opened.has_value());
         CHECK(opened.error().code == libbsa::error_code::unsupported);
-        const scoped_handle exclusive_writer{archive.path(), GENERIC_WRITE | DELETE, 0U};
+        const libbsa::tests::scoped_native_file_handle exclusive_writer{archive.path(),
+                                                                        GENERIC_WRITE | DELETE, 0U};
         CHECK(exclusive_writer.valid());
     }
 
@@ -465,7 +444,8 @@ TEST_CASE("BA2 Archive Opening maps host open and incompatible sharing failures 
     SECTION("existing writer conflicts even when it permits read sharing") {
         temporary_archive archive;
         archive.write(make_empty_ba2_header(ba2_fallout4_version, ba2_gnrl_magic));
-        const scoped_handle writer{archive.path(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ};
+        const libbsa::tests::scoped_native_file_handle writer{
+            archive.path(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ};
         REQUIRE(writer.valid());
 
         auto opened = libbsa::archive_reader::open(archive.path().string());
@@ -477,8 +457,8 @@ TEST_CASE("BA2 Archive Opening maps host open and incompatible sharing failures 
     SECTION("existing delete handle conflicts even when it permits permissive sharing") {
         temporary_archive archive;
         archive.write(make_empty_ba2_header(ba2_fallout4_version, ba2_gnrl_magic));
-        const scoped_handle deleter{archive.path(), DELETE,
-                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE};
+        const libbsa::tests::scoped_native_file_handle deleter{
+            archive.path(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE};
         REQUIRE(deleter.valid());
 
         auto opened = libbsa::archive_reader::open(archive.path().string());
@@ -493,7 +473,8 @@ TEST_CASE("BA2 Archive Opening is compatible with an existing native reader",
     using namespace libbsa::formats::ba2;
     temporary_archive archive;
     archive.write(make_empty_ba2_header(ba2_fallout4_version, ba2_gnrl_magic));
-    const scoped_handle existing_reader{archive.path(), GENERIC_READ, FILE_SHARE_READ};
+    const libbsa::tests::scoped_native_file_handle existing_reader{archive.path(), GENERIC_READ,
+                                                                   FILE_SHARE_READ};
     REQUIRE(existing_reader.valid());
 
     auto opened = libbsa::archive_reader::open(archive.path().string());
@@ -539,8 +520,8 @@ TEST_CASE("BA2 Archive Opening releases its native session after materialization
     auto public_reader = libbsa::archive_reader::open(archive.path().string());
     REQUIRE(public_reader.has_value());
 
-    const scoped_handle writer_while_reader_lives{archive.path(),
-                                                  GENERIC_READ | GENERIC_WRITE | DELETE, 0U};
+    const libbsa::tests::scoped_native_file_handle writer_while_reader_lives{
+        archive.path(), GENERIC_READ | GENERIC_WRITE | DELETE, 0U};
     REQUIRE(writer_while_reader_lives.valid());
     auto metadata = public_reader.value().metadata();
     REQUIRE(metadata.has_value());
@@ -566,7 +547,8 @@ TEST_CASE("BA2 Archive Opening consumes an existing Host File Observation and re
         REQUIRE(opened.has_value());
         CHECK(opened.value().subtype == ba2_subtype::gnrl);
         CHECK(opened.value().metadata.variant == libbsa::archive_variant::fallout4);
-        const scoped_handle writer{archive.path(), GENERIC_READ | GENERIC_WRITE | DELETE, 0U};
+        const libbsa::tests::scoped_native_file_handle writer{
+            archive.path(), GENERIC_READ | GENERIC_WRITE | DELETE, 0U};
         REQUIRE(writer.valid());
     }
 

@@ -171,21 +171,31 @@ std::vector<std::byte> bytes_from_hex(std::string_view hex) {
     return bytes;
 }
 
-/// Restates the BA2 fixed-header width for each shipped version independently
+/// Version-determined BA2 family and fixed-header width restated independently
 /// of production `ba2_header_layout_for_version`.
+struct expected_ba2_version_layout {
+    libbsa::archive_variant variant{libbsa::archive_variant::fallout4};
+    std::size_t header_size{0U};
+};
+
+/// Restates the BA2 header version to game-family and fixed-header-width
+/// mapping independently of the production table, so a regression there cannot
+/// silently satisfy the test.
 ///
-/// Fallout 4 next-gen versions 7 and 8 reuse the 24-byte v1 header despite
-/// sorting above Starfield's 32-byte v2 and 36-byte v3 headers.
-std::optional<std::size_t> expected_ba2_header_size(std::uint32_t version) {
+/// Fallout 4's next-gen versions 7 and 8 are Fallout 4 and reuse the 24-byte
+/// v1 header despite sorting above Starfield's 32-byte v2 and 36-byte v3
+/// headers.
+std::optional<expected_ba2_version_layout> expected_ba2_layout_for_version(
+    std::uint32_t version) {
     switch (version) {
         case 1U:
         case 7U:
         case 8U:
-            return 24U;
+            return expected_ba2_version_layout{libbsa::archive_variant::fallout4, 24U};
         case 2U:
-            return 32U;
+            return expected_ba2_version_layout{libbsa::archive_variant::starfield, 32U};
         case 3U:
-            return 36U;
+            return expected_ba2_version_layout{libbsa::archive_variant::starfield, 36U};
         default:
             return std::nullopt;
     }
@@ -194,15 +204,24 @@ std::optional<std::size_t> expected_ba2_header_size(std::uint32_t version) {
 /// BA2 header facts read straight off disk, without going through libbsa.
 ///
 /// The first 24 bytes of a BA2 (magic, version, subtype, file count, and
-/// filename-table offset) are version-independent, and `header_size` comes from
-/// the independent per-version table above, so probing them gives the tests an
-/// oracle that cannot be wrong in the same way the parser under test might be.
+/// filename-table offset) are version-independent, and `header_size` /
+/// `expected_variant` come from the independent per-version table above, so
+/// probing them gives the tests an oracle that cannot be wrong in the same way
+/// the parser under test might be.
 struct ba2_header_probe {
     std::uint32_t version{0U};
     std::uint32_t subtype_magic{0U};
     std::uint32_t file_count{0U};
     std::uint64_t filename_table_offset{0U};
     std::optional<std::size_t> header_size{};
+    std::optional<libbsa::archive_variant> expected_variant{};
+};
+
+/// Selected retail BA2 archive paired with its host byte size and raw probe.
+struct probed_ba2_archive {
+    std::filesystem::path path;
+    std::uintmax_t size{0U};
+    ba2_header_probe probe{};
 };
 
 // Restated rather than pulled from ba2_constants.hpp on purpose: the probe is
@@ -251,8 +270,15 @@ std::optional<ba2_header_probe> probe_ba2_header(const std::filesystem::path& pa
         return std::nullopt;
     }
     const auto version = read_u32(4U);
-    return ba2_header_probe{version, read_u32(8U), read_u32(12U), read_u64(16U),
-                            expected_ba2_header_size(version)};
+    const auto layout = expected_ba2_layout_for_version(version);
+    return ba2_header_probe{
+        version,
+        read_u32(8U),
+        read_u32(12U),
+        read_u64(16U),
+        layout.has_value() ? std::optional<std::size_t>{layout->header_size} : std::nullopt,
+        layout.has_value() ? std::optional<libbsa::archive_variant>{layout->variant}
+                           : std::nullopt};
 }
 
 /// Reads the header version of a TES4-family BSA at `path`.
@@ -383,25 +409,6 @@ std::optional<retail_tes3_tables> read_retail_tes3_tables(const std::filesystem:
     return tables;
 }
 
-/// Restates the BA2 header version to game-family mapping independently of the
-/// production table, so a regression there cannot silently satisfy the test.
-///
-/// Fallout 4's next-gen versions 7 and 8 are Fallout 4 despite sorting above
-/// Starfield's 2 and 3.
-std::optional<libbsa::archive_variant> expected_variant_for_ba2_version(std::uint32_t version) {
-    switch (version) {
-        case 1U:
-        case 7U:
-        case 8U:
-            return libbsa::archive_variant::fallout4;
-        case 2U:
-        case 3U:
-            return libbsa::archive_variant::starfield;
-        default:
-            return std::nullopt;
-    }
-}
-
 class fnv1a32_sink final : public libbsa::payload_sink {
    public:
     /// Hashes bytes as they stream out of libbsa without storing local corpus
@@ -507,14 +514,8 @@ TEST_CASE("retail BA2 headers resolve at every shipped version",
             "tests/fixtures/local; these files are not committed.");
     }
 
-    struct smallest_group_archive {
-        std::filesystem::path path;
-        std::uintmax_t size{0U};
-        ba2_header_probe probe{};
-    };
-
     std::size_t probed_archives = 0U;
-    std::map<std::pair<std::uint32_t, std::uint32_t>, smallest_group_archive> smallest_by_group;
+    std::map<std::pair<std::uint32_t, std::uint32_t>, probed_ba2_archive> smallest_by_group;
     std::error_code iteration_error;
     std::filesystem::directory_iterator iterator{*fixture_root, iteration_error};
     REQUIRE_FALSE(iteration_error);
@@ -533,8 +534,7 @@ TEST_CASE("retail BA2 headers resolve at every shipped version",
         INFO("archive=" << name << " version=" << probe->version
                         << " subtype=" << probe->subtype_magic);
 
-        const auto expected_variant = expected_variant_for_ba2_version(probe->version);
-        REQUIRE(expected_variant.has_value());
+        REQUIRE(probe->expected_variant.has_value());
         REQUIRE(probe->header_size.has_value());
         CHECK((probe->subtype_magic == gnrl_magic || probe->subtype_magic == dx10_magic));
 
@@ -551,7 +551,7 @@ TEST_CASE("retail BA2 headers resolve at every shipped version",
             (archive_size == existing->second.size &&
              directory_entry.path() < existing->second.path)) {
             smallest_by_group.insert_or_assign(
-                group_key, smallest_group_archive{directory_entry.path(), archive_size, *probe});
+                group_key, probed_ba2_archive{directory_entry.path(), archive_size, *probe});
         }
     }
 
@@ -568,8 +568,7 @@ TEST_CASE("retail BA2 headers resolve at every shipped version",
         const auto name = candidate.path.filename().string();
         INFO("archive=" << name << " version=" << version << " subtype=" << subtype_magic);
 
-        const auto expected_variant = expected_variant_for_ba2_version(version);
-        REQUIRE(expected_variant.has_value());
+        REQUIRE(candidate.probe.expected_variant.has_value());
 
         auto opened = libbsa::archive_reader::open(candidate.path.string());
         REQUIRE(opened.has_value());
@@ -578,7 +577,7 @@ TEST_CASE("retail BA2 headers resolve at every shipped version",
         REQUIRE(metadata.has_value());
         CHECK(metadata.value().type == libbsa::archive_type::ba2);
         CHECK(metadata.value().version == version);
-        CHECK(metadata.value().variant == *expected_variant);
+        CHECK(metadata.value().variant == *candidate.probe.expected_variant);
         CHECK(metadata.value().file_count == candidate.probe.file_count);
         CHECK(metadata.value().file_count > 0U);
 
@@ -1145,9 +1144,7 @@ TEST_CASE("a retail BA2 DX10 archive opens and stores its filename table last",
     // Smallest DX10 archive in the corpus, for the same reason the GNRL case
     // picks the smallest: retail texture archives run to gigabytes and this case
     // only needs one archive libbsa did not write.
-    std::optional<std::filesystem::path> smallest;
-    std::uintmax_t smallest_size = 0U;
-    ba2_header_probe smallest_probe{};
+    std::optional<probed_ba2_archive> smallest;
     std::error_code iteration_error;
     std::filesystem::directory_iterator iterator{*fixture_root, iteration_error};
     REQUIRE_FALSE(iteration_error);
@@ -1165,10 +1162,8 @@ TEST_CASE("a retail BA2 DX10 archive opens and stores its filename table last",
         if (size_error) {
             continue;
         }
-        if (!smallest.has_value() || size < smallest_size) {
-            smallest = directory_entry.path();
-            smallest_size = size;
-            smallest_probe = *probe;
+        if (!smallest.has_value() || size < smallest->size) {
+            smallest = probed_ba2_archive{directory_entry.path(), size, *probe};
         }
     }
 
@@ -1176,12 +1171,12 @@ TEST_CASE("a retail BA2 DX10 archive opens and stores its filename table last",
         SKIP("The local corpus holds no BA2 DX10 archives.");
     }
 
-    INFO("archive=" << smallest->filename().string());
+    INFO("archive=" << smallest->path.filename().string());
 
     // Opening at all is the first half of the claim: libbsa used to derive the
     // DX10 record table width from FileTableOffset - HeaderSize, which spans the
     // whole payload area on a Bethesda-written archive and was rejected outright.
-    auto opened = libbsa::archive_reader::open(smallest->string());
+    auto opened = libbsa::archive_reader::open(smallest->path.string());
     REQUIRE(opened.has_value());
 
     auto metadata = opened.value().metadata();
@@ -1198,9 +1193,9 @@ TEST_CASE("a retail BA2 DX10 archive opens and stores its filename table last",
     // header and compare it against the lowest chunk payload offset the archive
     // actually declares. Reference order is header -> records -> payloads ->
     // names, so the filename table must sit past every payload.
-    REQUIRE(smallest_probe.header_size.has_value());
-    CHECK(smallest_probe.filename_table_offset >= *smallest_probe.header_size);
-    CHECK(smallest_probe.filename_table_offset <= static_cast<std::uint64_t>(smallest_size));
+    REQUIRE(smallest->probe.header_size.has_value());
+    CHECK(smallest->probe.filename_table_offset >= *smallest->probe.header_size);
+    CHECK(smallest->probe.filename_table_offset <= static_cast<std::uint64_t>(smallest->size));
 
     std::uint64_t lowest_payload_offset = std::numeric_limits<std::uint64_t>::max();
     std::size_t chunk_count = 0U;
@@ -1213,9 +1208,9 @@ TEST_CASE("a retail BA2 DX10 archive opens and stores its filename table last",
     }
     REQUIRE(chunk_count > 0U);
 
-    INFO("file_table_offset=" << smallest_probe.filename_table_offset
+    INFO("file_table_offset=" << smallest->probe.filename_table_offset
                               << " lowest_payload_offset=" << lowest_payload_offset);
-    CHECK(smallest_probe.filename_table_offset > lowest_payload_offset);
+    CHECK(smallest->probe.filename_table_offset > lowest_payload_offset);
 
     // Retail DX10 chunks are zlib-wrapped just like GNRL payloads, so issue #42
     // blocked texture extraction too. Reassembling a DDS exercises the chunk
