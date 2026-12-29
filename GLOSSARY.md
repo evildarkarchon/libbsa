@@ -52,6 +52,10 @@ _Avoid_: TES4 mode, TES4 target behavior, raw version checks
 A single read-only observation of a host file that fixes its observed byte size and excludes concurrent writers and deletion until the observation ends. Archive opening, payload extraction, and writer input reads each establish their own observation rather than holding one across separate operations.
 _Avoid_: File session, file handle wrapper, locked read
 
+**Finalization Workspace**:
+An isolated sibling directory reserved beside a writer's destination path for one archive write, holding write-time **Stored Payload** snapshots and the staged archive before publication. It is distinct from add-time **BA2 DX10 Preparation** snapshots, leaves caller-owned siblings untouched, and is removed on a best-effort basis when the write finishes without masking a write or publication failure.
+_Avoid_: Temp directory, staging folder, scratch workspace, publish workspace
+
 **BSA Archive Opening**:
 A single **Host File Observation** that resolves one TES3 or TES4-family BSA archive's header and materializes its metadata. The observation ends when metadata materialization completes; later payload extraction is a separate **Host File Observation**.
 _Avoid_: BSA detection pass, BSA parser dispatch
