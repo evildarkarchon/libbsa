@@ -49,7 +49,6 @@ foreach(private_symbol IN ITEMS
     "@detail@libbsa"
     "@formats@libbsa"
     "@texture@libbsa"
-    "write_tes3_bsa_archive"
     "write_ba2_dx10_archive"
     "deflate_"
     "lz4_"
