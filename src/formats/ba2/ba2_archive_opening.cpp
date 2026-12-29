@@ -20,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -40,12 +41,14 @@ struct archive_header {
     ba2_archive_metadata stored_metadata;
 };
 
-/// Complete verbatim diagnostic strings and read contexts supplied by one BA2 subtype.
+/// Complete verbatim diagnostic strings, read contexts, and subtype tag for one
+/// BA2 subtype.
 ///
-/// Each field is a whole message or read context, never a fragment: wording is
+/// Each string is a whole message or read context, never a fragment: wording is
 /// never composed from a subtype label at run time, so GNRL and DX10 preserve
 /// the exact strings their callers and tests observe.
 struct subtype_wording {
+    ba2_subtype subtype;
     std::string_view filename_table_entries;
     std::string_view filename_length_truncated;
     std::string_view filename_bytes_truncated;
@@ -57,11 +60,13 @@ struct subtype_wording {
     std::string_view filename_table_intersects_payload;
     std::string_view payload_spans_partially_overlap;
     std::string_view duplicate_canonical_paths;
+    std::string_view entry_metadata;
     std::string_view canonical_path_set;
 };
 
 /// GNRL diagnostic wording and read contexts; every string is verbatim.
 constexpr subtype_wording gnrl_wording{
+    .subtype = ba2_subtype::gnrl,
     .filename_table_entries = "BA2 GNRL filename table entries",
     .filename_length_truncated = "BA2 GNRL filename table is truncated before UInt16 length",
     .filename_bytes_truncated = "BA2 GNRL filename table is truncated before name bytes",
@@ -74,11 +79,13 @@ constexpr subtype_wording gnrl_wording{
     .filename_table_intersects_payload = "BA2 GNRL filename table intersects payload data",
     .payload_spans_partially_overlap = "BA2 GNRL entry payload spans partially overlap",
     .duplicate_canonical_paths = "BA2 GNRL contains duplicate canonical archive paths",
+    .entry_metadata = "BA2 GNRL entry metadata",
     .canonical_path_set = "BA2 GNRL canonical path set",
 };
 
 /// DX10 diagnostic wording and read contexts; every string is verbatim.
 constexpr subtype_wording dx10_wording{
+    .subtype = ba2_subtype::dx10,
     .filename_table_entries = "BA2 DX10 filename table entries",
     .filename_length_truncated = "BA2 DX10 filename table is truncated before UInt16 length",
     .filename_bytes_truncated = "BA2 DX10 filename table is truncated before name bytes",
@@ -91,6 +98,7 @@ constexpr subtype_wording dx10_wording{
     .filename_table_intersects_payload = "BA2 DX10 filename table intersects payload data",
     .payload_spans_partially_overlap = "BA2 DX10 chunk payload spans partially overlap",
     .duplicate_canonical_paths = "BA2 DX10 contains duplicate canonical archive paths",
+    .entry_metadata = "BA2 DX10 entry metadata",
     .canonical_path_set = "BA2 DX10 canonical path set",
 };
 
@@ -128,9 +136,7 @@ struct named_record {
 
 /// Raw fixed-width BA2 GNRL record.
 struct gnrl_record {
-    std::uint32_t name_hash;
-    std::array<std::byte, 4> extension;
-    std::uint32_t directory_hash;
+    ba2_stored_record_identity identity;
     std::uint32_t unknown;
     std::uint64_t offset;
     std::uint32_t packed_size;
@@ -149,9 +155,7 @@ struct dx10_chunk_record {
 
 /// Raw BA2 DX10 texture record plus its owned chunk records.
 struct dx10_record {
-    std::uint32_t name_hash;
-    std::array<std::byte, 4> extension;
-    std::uint32_t directory_hash;
+    ba2_stored_record_identity identity;
     std::uint8_t unknown_tex;
     std::uint16_t height;
     std::uint16_t width;
@@ -161,21 +165,31 @@ struct dx10_record {
     std::vector<dx10_chunk_record> chunks;
 };
 
-/// Reads one required 32-bit field with a fixed-header-specific truncation error.
-result<std::uint32_t> read_required_header_u32(detail::binary_reader& reader,
-                                               std::string_view field_name) {
-    auto value = reader.read_u32_le();
-    if (!value) {
-        return error{error_code::format_error,
-                     "BA2 header is truncated before " + std::string{field_name}};
+/// Runs a metadata-materialization step and translates allocation failures into
+/// a libbsa `format_error` using `description`.
+template <typename Fn>
+auto guard_metadata_allocation(std::string_view description, Fn&& fn) -> decltype(fn()) {
+    try {
+        return fn();
+    } catch (const std::bad_alloc&) {
+        return detail::metadata_allocation_error(description);
+    } catch (const std::length_error&) {
+        return detail::metadata_allocation_error(description);
     }
-    return value.value();
 }
 
-/// Reads one required 64-bit field with a fixed-header-specific truncation error.
-result<std::uint64_t> read_required_header_u64(detail::binary_reader& reader,
-                                               std::string_view field_name) {
-    auto value = reader.read_u64_le();
+/// Reads one required little-endian fixed-header integer field with a
+/// header-specific truncation error.
+template <typename T>
+result<T> read_required_header_field(detail::binary_reader& reader, std::string_view field_name) {
+    result<T> value = [&] {
+        if constexpr (std::is_same_v<T, std::uint32_t>) {
+            return reader.read_u32_le();
+        } else {
+            static_assert(std::is_same_v<T, std::uint64_t>);
+            return reader.read_u64_le();
+        }
+    }();
     if (!value) {
         return error{error_code::format_error,
                      "BA2 header is truncated before " + std::string{field_name}};
@@ -199,7 +213,7 @@ archive_metadata materialize_archive_metadata(const archive_header& header) {
 result<archive_header> decode_archive_header(std::span<const std::byte> bytes,
                                              std::uint64_t archive_size) {
     detail::binary_reader reader{bytes};
-    auto magic = read_required_header_u32(reader, "BTDX magic");
+    auto magic = read_required_header_field<std::uint32_t>(reader, "BTDX magic");
     if (!magic) {
         return magic.error();
     }
@@ -207,11 +221,11 @@ result<archive_header> decode_archive_header(std::span<const std::byte> bytes,
         return error{error_code::unsupported, "archive bytes do not start with BTDX magic"};
     }
 
-    auto version = read_required_header_u32(reader, "version");
+    auto version = read_required_header_field<std::uint32_t>(reader, "version");
     if (!version) {
         return version.error();
     }
-    auto subtype_magic = read_required_header_u32(reader, "subtype");
+    auto subtype_magic = read_required_header_field<std::uint32_t>(reader, "subtype");
     if (!subtype_magic) {
         return subtype_magic.error();
     }
@@ -219,11 +233,12 @@ result<archive_header> decode_archive_header(std::span<const std::byte> bytes,
     if (!subtype) {
         return subtype.error();
     }
-    auto file_count = read_required_header_u32(reader, "file count");
+    auto file_count = read_required_header_field<std::uint32_t>(reader, "file count");
     if (!file_count) {
         return file_count.error();
     }
-    auto filename_table_offset = read_required_header_u64(reader, "filename table offset");
+    auto filename_table_offset =
+        read_required_header_field<std::uint64_t>(reader, "filename table offset");
     if (!filename_table_offset) {
         return filename_table_offset.error();
     }
@@ -238,11 +253,11 @@ result<archive_header> decode_archive_header(std::span<const std::byte> bytes,
 
     ba2_archive_metadata stored_metadata{};
     if (layout.value().has_starfield_unknown_fields) {
-        auto unknown1 = read_required_header_u32(reader, "Starfield Unknown1");
+        auto unknown1 = read_required_header_field<std::uint32_t>(reader, "Starfield Unknown1");
         if (!unknown1) {
             return unknown1.error();
         }
-        auto unknown2 = read_required_header_u32(reader, "Starfield Unknown2");
+        auto unknown2 = read_required_header_field<std::uint32_t>(reader, "Starfield Unknown2");
         if (!unknown2) {
             return unknown2.error();
         }
@@ -250,7 +265,8 @@ result<archive_header> decode_archive_header(std::span<const std::byte> bytes,
         stored_metadata.starfield_unknown2 = unknown2.value();
     }
     if (layout.value().has_compression_method) {
-        auto compression_method = read_required_header_u32(reader, "Starfield CompressionMethod");
+        auto compression_method =
+            read_required_header_field<std::uint32_t>(reader, "Starfield CompressionMethod");
         if (!compression_method) {
             return compression_method.error();
         }
@@ -286,7 +302,8 @@ result<archive_header> read_authoritative_header(const detail::host_file_observa
         std::span<const std::byte>{header_buffer.data(), read_count.value()}, observation.size());
 }
 
-/// Reads exactly `file_count` length-prefixed names through the Host File Observation.
+/// Reads exactly `header.file_count` length-prefixed names through the Host
+/// File Observation.
 ///
 /// The table is count-delimited (UInt16 little-endian length, then that many
 /// name bytes), so the archive size is only a truncation guard; bounding it by
@@ -298,20 +315,19 @@ result<archive_header> read_authoritative_header(const detail::host_file_observa
 /// `decode_archive_header` has already rejected an offset beyond the archive.
 /// Every failure carries the subtype's wording verbatim.
 result<filename_table> read_filename_table(const detail::host_file_observation& observation,
-                                           std::uint64_t file_table_offset,
-                                           std::uint32_t file_count,
+                                           const archive_header& header,
                                            const subtype_wording& wording) {
     const auto archive_size = observation.size();
 
     std::vector<std::string> names;
     auto reserved =
-        detail::reserve_metadata_vector(names, file_count, wording.filename_table_entries);
+        detail::reserve_metadata_vector(names, header.file_count, wording.filename_table_entries);
     if (!reserved) {
         return reserved.error();
     }
 
-    std::uint64_t cursor = file_table_offset;
-    for (std::uint32_t index = 0; index < file_count; ++index) {
+    std::uint64_t cursor = header.filename_table_offset;
+    for (std::uint32_t index = 0; index < header.file_count; ++index) {
         if (!detail::span_fits_u64(cursor, 2U, archive_size)) {
             return error{error_code::format_error, std::string{wording.filename_length_truncated}};
         }
@@ -351,7 +367,7 @@ result<filename_table> read_filename_table(const detail::host_file_observation& 
         names.push_back(std::move(name.value()));
         cursor += length.value();
     }
-    return filename_table{file_table_offset, cursor, std::move(names)};
+    return filename_table{header.filename_table_offset, cursor, std::move(names)};
 }
 
 /// Admits one stored payload span, `[offset, offset + stored_size)`.
@@ -403,16 +419,17 @@ result<void> admit_payload_span(const span_admission_bounds& bounds, const subty
 /// Binds one BA2 record to its filename-table name through BA2 Record Identity.
 ///
 /// Runs four steps in this fixed order: builds the BA2 Record Identity from
-/// `stored_name` for `subtype`; rejects a canonical path already present in
-/// `seen_canonical_paths`; compares `stored` against the identity to produce
-/// the mismatch flag (recorded, never enforced); and converts separators for
-/// display. Callers invoke this inside their subtype-scoped allocation guard.
-result<named_record> name_record(ba2_subtype subtype, std::string_view stored_name,
+/// `stored_name` for `wording.subtype`; rejects a canonical path already
+/// present in `seen_canonical_paths`; compares `stored` against the identity to
+/// produce the mismatch flag (recorded, never enforced); and converts
+/// separators for display. Callers invoke this inside their subtype-scoped
+/// allocation guard.
+result<named_record> name_record(std::string_view stored_name,
                                  const ba2_stored_record_identity& stored,
                                  std::unordered_set<std::string>& seen_canonical_paths,
                                  const subtype_wording& wording) {
-    auto identity =
-        make_ba2_record_identity(subtype, stored_name, ba2_record_identity_source::filename_table);
+    auto identity = make_ba2_record_identity(wording.subtype, stored_name,
+                                             ba2_record_identity_source::filename_table);
     if (!identity) {
         return identity.error();
     }
@@ -443,6 +460,43 @@ result<named_record> name_record(ba2_subtype subtype, std::string_view stored_na
                         identity_mismatch.any()};
 }
 
+/// Reserves the entry vector and canonical-path set inside the subtype's
+/// allocation guard, invokes `populate`, and sorts the materialized catalog.
+template <typename PopulateFn>
+result<std::vector<entry_metadata>> build_sorted_entries(std::size_t record_count,
+                                                         const subtype_wording& wording,
+                                                         PopulateFn&& populate) {
+    return guard_metadata_allocation(
+        wording.entry_metadata, [&]() -> result<std::vector<entry_metadata>> {
+            std::vector<entry_metadata> entries;
+            auto reserved_entries =
+                detail::reserve_metadata_vector(entries, record_count, wording.entry_metadata);
+            if (!reserved_entries) {
+                return reserved_entries.error();
+            }
+            // Keep the canonical-path set reservation after the entry-vector
+            // reservation above so the two allocation diagnostics stay in their
+            // established order.
+            std::unordered_set<std::string> seen_canonical_paths;
+            auto reserved_paths = detail::reserve_metadata_set(seen_canonical_paths, record_count,
+                                                               wording.canonical_path_set);
+            if (!reserved_paths) {
+                return reserved_paths.error();
+            }
+
+            auto populated = populate(entries, seen_canonical_paths);
+            if (!populated) {
+                return populated.error();
+            }
+
+            std::sort(entries.begin(), entries.end(),
+                      [](const entry_metadata& lhs, const entry_metadata& rhs) {
+                          return lhs.path < rhs.path;
+                      });
+            return entries;
+        });
+}
+
 /// Decodes the fixed-width GNRL records from the already-bounded record table.
 result<std::vector<gnrl_record>> read_gnrl_records(detail::binary_reader& reader,
                                                    std::uint32_t file_count) {
@@ -470,9 +524,9 @@ result<std::vector<gnrl_record>> read_gnrl_records(detail::binary_reader& reader
         std::array<std::byte, 4> extension{};
         std::copy(extension_bytes.value().begin(), extension_bytes.value().end(),
                   extension.begin());
-        records.push_back(gnrl_record{name_hash.value(), extension, directory_hash.value(),
-                                      unknown.value(), offset.value(), packed_size.value(),
-                                      size.value()});
+        records.push_back(gnrl_record{
+            ba2_stored_record_identity{name_hash.value(), directory_hash.value(), extension},
+            unknown.value(), offset.value(), packed_size.value(), size.value()});
     }
     return records;
 }
@@ -480,79 +534,54 @@ result<std::vector<gnrl_record>> read_gnrl_records(detail::binary_reader& reader
 /// Validates GNRL record/name relationships and builds deterministic public entries.
 ///
 /// Each record is named before its payload span is admitted, preserving GNRL's
-/// interleaved per-record diagnostic precedence (ADR-0002). The guard below
-/// translates allocation exceptions from the local sets and entry copies into
-/// GNRL entry-metadata wording.
+/// interleaved per-record diagnostic precedence (ADR-0002).
 result<std::vector<entry_metadata>> materialize_gnrl_entries(std::span<const gnrl_record> records,
                                                              std::span<const std::string> names,
                                                              const span_admission_bounds& bounds,
                                                              const ba2_profile& profile) {
-    try {
-        std::vector<entry_metadata> entries;
-        auto reserved_entries =
-            detail::reserve_metadata_vector(entries, records.size(), "BA2 GNRL entry metadata");
-        if (!reserved_entries) {
-            return reserved_entries.error();
-        }
-        // Keep the canonical-path set reservation after the entry-vector
-        // reservation above so the two allocation diagnostics stay in their
-        // established order.
-        std::unordered_set<std::string> seen_canonical_paths;
-        auto reserved_paths = detail::reserve_metadata_set(seen_canonical_paths, records.size(),
-                                                           gnrl_wording.canonical_path_set);
-        if (!reserved_paths) {
-            return reserved_paths.error();
-        }
-        detail::payload_span_exclusivity accepted_payload_spans;
+    return build_sorted_entries(
+        records.size(), gnrl_wording,
+        [&](std::vector<entry_metadata>& entries,
+            std::unordered_set<std::string>& seen_canonical_paths) -> result<void> {
+            detail::payload_span_exclusivity accepted_payload_spans;
+            for (std::size_t index = 0; index < records.size(); ++index) {
+                auto named = name_record(names[index], records[index].identity,
+                                         seen_canonical_paths, gnrl_wording);
+                if (!named) {
+                    return named.error();
+                }
 
-        for (std::size_t index = 0; index < records.size(); ++index) {
-            const ba2_stored_record_identity stored_identity{
-                records[index].name_hash, records[index].directory_hash, records[index].extension};
-            auto named = name_record(ba2_subtype::gnrl, names[index], stored_identity,
-                                     seen_canonical_paths, gnrl_wording);
-            if (!named) {
-                return named.error();
+                const auto stored_size = records[index].packed_size != 0U
+                                             ? records[index].packed_size
+                                             : records[index].size;
+                // The call stays here, interleaved with the record's other checks
+                // (after its duplicate-path check, before the next record), because
+                // which diagnostic an archive with several defects reports is
+                // observable behavior.
+                auto admitted = admit_payload_span(bounds, gnrl_wording, accepted_payload_spans,
+                                                   records[index].offset, stored_size);
+                if (!admitted) {
+                    return admitted.error();
+                }
+
+                auto entry = entry_metadata{std::move(named.value().canonical_path),
+                                            std::move(named.value().display_path),
+                                            records[index].size,
+                                            stored_size,
+                                            records[index].offset,
+                                            records[index].identity.name_hash,
+                                            profile.stored_compression(records[index].packed_size),
+                                            records[index].unknown,
+                                            false,
+                                            0U};
+                // Assigned rather than appended positionally: the aggregate already
+                // carries ten fields, and a future field inserted mid-struct would
+                // silently shift a trailing positional initializer onto it.
+                entry.record_identity_mismatch = named.value().record_identity_mismatch;
+                entries.push_back(std::move(entry));
             }
-
-            const auto stored_size =
-                records[index].packed_size != 0U ? records[index].packed_size : records[index].size;
-            // The call stays here, interleaved with the record's other checks
-            // (after its duplicate-path check, before the next record), because
-            // which diagnostic an archive with several defects reports is
-            // observable behavior.
-            auto admitted = admit_payload_span(bounds, gnrl_wording, accepted_payload_spans,
-                                               records[index].offset, stored_size);
-            if (!admitted) {
-                return admitted.error();
-            }
-
-            auto entry = entry_metadata{std::move(named.value().canonical_path),
-                                        std::move(named.value().display_path),
-                                        records[index].size,
-                                        stored_size,
-                                        records[index].offset,
-                                        records[index].name_hash,
-                                        profile.stored_compression(records[index].packed_size),
-                                        records[index].unknown,
-                                        false,
-                                        0U};
-            // Assigned rather than appended positionally: the aggregate already
-            // carries ten fields, and a future field inserted mid-struct would
-            // silently shift a trailing positional initializer onto it.
-            entry.record_identity_mismatch = named.value().record_identity_mismatch;
-            entries.push_back(std::move(entry));
-        }
-
-        std::sort(entries.begin(), entries.end(),
-                  [](const entry_metadata& lhs, const entry_metadata& rhs) {
-                      return lhs.path < rhs.path;
-                  });
-        return entries;
-    } catch (const std::bad_alloc&) {
-        return detail::metadata_allocation_error("BA2 GNRL entry metadata");
-    } catch (const std::length_error&) {
-        return detail::metadata_allocation_error("BA2 GNRL entry metadata");
-    }
+            return {};
+        });
 }
 
 /// Materializes checked BA2 GNRL records, count-delimited names, and public metadata.
@@ -586,8 +615,7 @@ result<opened_ba2_archive> open_gnrl_archive(const detail::host_file_observation
     // length-prefixed names from FileTableOffset instead of deriving a table
     // size from the first payload offset. This preserves bounded open behavior
     // for both sparse payloads and end tables.
-    auto filenames = read_filename_table(observation, header.filename_table_offset,
-                                         header.file_count, gnrl_wording);
+    auto filenames = read_filename_table(observation, header, gnrl_wording);
     if (!filenames) {
         return filenames.error();
     }
@@ -697,11 +725,15 @@ result<std::vector<dx10_record>> read_dx10_records(const detail::host_file_obser
         std::array<std::byte, 4> extension{};
         std::copy(extension_bytes.value().begin(), extension_bytes.value().end(),
                   extension.begin());
-        dx10_record record{name_hash.value(),      extension,
-                           directory_hash.value(), unknown_tex.value(),
-                           height.value(),         width.value(),
-                           num_mips.value(),       dxgi_format.value(),
-                           cube_maps_raw.value(),  {}};
+        dx10_record record{
+            ba2_stored_record_identity{name_hash.value(), directory_hash.value(), extension},
+            unknown_tex.value(),
+            height.value(),
+            width.value(),
+            num_mips.value(),
+            dxgi_format.value(),
+            cube_maps_raw.value(),
+            {}};
         auto reserved_chunks = detail::reserve_metadata_vector(record.chunks, chunk_count.value(),
                                                                "BA2 DX10 chunk records");
         if (!reserved_chunks) {
@@ -749,7 +781,7 @@ result<std::vector<dx10_record>> read_dx10_records(const detail::host_file_obser
 /// materialization begins.
 result<void> validate_dx10_chunk_payload_spans(std::span<const dx10_record> records,
                                                const span_admission_bounds& bounds) {
-    try {
+    return guard_metadata_allocation("BA2 DX10 stored chunk spans", [&]() -> result<void> {
         detail::payload_span_exclusivity accepted_payload_spans;
         for (const auto& record : records) {
             for (const auto& chunk : record.chunks) {
@@ -772,11 +804,7 @@ result<void> validate_dx10_chunk_payload_spans(std::span<const dx10_record> reco
             }
         }
         return {};
-    } catch (const std::bad_alloc&) {
-        return detail::metadata_allocation_error("BA2 DX10 stored chunk spans");
-    } catch (const std::length_error&) {
-        return detail::metadata_allocation_error("BA2 DX10 stored chunk spans");
-    }
+    });
 }
 
 std::uint32_t inferred_array_size(const dx10_record& record) noexcept {
@@ -800,158 +828,134 @@ std::uint32_t inferred_array_size(const dx10_record& record) noexcept {
 
 result<std::vector<texture_chunk_metadata>> public_chunks_for(const dx10_record& record,
                                                               const ba2_profile& profile) {
-    try {
-        std::vector<texture_chunk_metadata> archive_chunks;
-        auto reserved_archive_chunks = detail::reserve_metadata_vector(
-            archive_chunks, record.chunks.size(), "BA2 DX10 public texture chunks");
-        if (!reserved_archive_chunks) {
-            return reserved_archive_chunks.error();
-        }
-        for (const auto& chunk : record.chunks) {
-            const auto compression = profile.stored_compression(chunk.packed_size);
-            archive_chunks.push_back(texture_chunk_metadata{
-                chunk.offset, chunk.packed_size == 0U ? chunk.raw_size : chunk.packed_size,
-                chunk.raw_size, chunk.start_mip, chunk.end_mip, compression});
-        }
+    return guard_metadata_allocation(
+        "BA2 DX10 public texture chunks", [&]() -> result<std::vector<texture_chunk_metadata>> {
+            std::vector<texture_chunk_metadata> archive_chunks;
+            auto reserved_archive_chunks = detail::reserve_metadata_vector(
+                archive_chunks, record.chunks.size(), "BA2 DX10 public texture chunks");
+            if (!reserved_archive_chunks) {
+                return reserved_archive_chunks.error();
+            }
+            for (const auto& chunk : record.chunks) {
+                const auto compression = profile.stored_compression(chunk.packed_size);
+                archive_chunks.push_back(texture_chunk_metadata{
+                    chunk.offset, chunk.packed_size == 0U ? chunk.raw_size : chunk.packed_size,
+                    chunk.raw_size, chunk.start_mip, chunk.end_mip, compression});
+            }
 
-        texture::dds_texture_layout layout{record.width,
-                                           record.height,
-                                           record.num_mips,
-                                           record.dxgi_format,
-                                           inferred_array_size(record),
-                                           record.cube_maps_raw == ba2_dx10_cubemap_raw};
-        // Target-specific Fallout 4 vs Starfield DX10 texture format gating is
-        // intentionally writer-only (matching TES4 BSA Profile); BA2 Archive
-        // Opening stays permissive and accepts any format `dds_layout` can
-        // reconstruct.
-        auto ordered_segments = texture::validate_and_order_chunks(layout, archive_chunks);
-        if (!ordered_segments) {
-            return ordered_segments.error();
-        }
+            texture::dds_texture_layout layout{record.width,
+                                               record.height,
+                                               record.num_mips,
+                                               record.dxgi_format,
+                                               inferred_array_size(record),
+                                               record.cube_maps_raw == ba2_dx10_cubemap_raw};
+            // Target-specific Fallout 4 vs Starfield DX10 texture format gating is
+            // intentionally writer-only (matching TES4 BSA Profile); BA2 Archive
+            // Opening stays permissive and accepts any format `dds_layout` can
+            // reconstruct.
+            auto ordered_segments = texture::validate_and_order_chunks(layout, archive_chunks);
+            if (!ordered_segments) {
+                return ordered_segments.error();
+            }
 
-        std::vector<texture_chunk_metadata> ordered_chunks;
-        auto reserved_ordered_chunks = detail::reserve_metadata_vector(
-            ordered_chunks, ordered_segments.value().size(), "BA2 DX10 ordered texture chunks");
-        if (!reserved_ordered_chunks) {
-            return reserved_ordered_chunks.error();
-        }
-        for (const auto& logical_texture_segment : ordered_segments.value()) {
-            ordered_chunks.push_back(archive_chunks.at(logical_texture_segment.source_chunk_index));
-        }
-        return ordered_chunks;
-    } catch (const std::bad_alloc&) {
-        return detail::metadata_allocation_error("BA2 DX10 public texture chunks");
-    } catch (const std::length_error&) {
-        return detail::metadata_allocation_error("BA2 DX10 public texture chunks");
-    }
+            std::vector<texture_chunk_metadata> ordered_chunks;
+            auto reserved_ordered_chunks = detail::reserve_metadata_vector(
+                ordered_chunks, ordered_segments.value().size(), "BA2 DX10 ordered texture chunks");
+            if (!reserved_ordered_chunks) {
+                return reserved_ordered_chunks.error();
+            }
+            for (const auto& logical_texture_segment : ordered_segments.value()) {
+                ordered_chunks.push_back(
+                    archive_chunks.at(logical_texture_segment.source_chunk_index));
+            }
+            return ordered_chunks;
+        });
 }
 
 /// Names every DX10 record and builds deterministic public texture entries.
 ///
 /// Runs only after `validate_dx10_chunk_payload_spans` has admitted every chunk
 /// span, so a partial overlap is reported ahead of a duplicate canonical path
-/// (ADR-0002). The guard below translates allocation exceptions from the local
-/// canonical-path set and entry copies into DX10 entry-metadata wording.
+/// (ADR-0002).
 result<std::vector<entry_metadata>> materialize_dx10_entries(std::span<const dx10_record> records,
                                                              std::span<const std::string> names,
                                                              const ba2_profile& profile) {
-    try {
-        std::vector<entry_metadata> entries;
-        auto reserved_entries =
-            detail::reserve_metadata_vector(entries, records.size(), "BA2 DX10 entry metadata");
-        if (!reserved_entries) {
-            return reserved_entries.error();
-        }
-        // Keep the canonical-path set reservation after the entry-vector
-        // reservation above so the two allocation diagnostics stay in their
-        // established order.
-        std::unordered_set<std::string> seen_canonical_paths;
-        auto reserved_paths = detail::reserve_metadata_set(seen_canonical_paths, records.size(),
-                                                           dx10_wording.canonical_path_set);
-        if (!reserved_paths) {
-            return reserved_paths.error();
-        }
-
-        for (std::size_t index = 0; index < records.size(); ++index) {
-            const ba2_stored_record_identity stored_identity{
-                records[index].name_hash, records[index].directory_hash, records[index].extension};
-            auto named = name_record(ba2_subtype::dx10, names[index], stored_identity,
-                                     seen_canonical_paths, dx10_wording);
-            if (!named) {
-                return named.error();
-            }
-
-            auto chunks = public_chunks_for(records[index], profile);
-            if (!chunks) {
-                return chunks.error();
-            }
-
-            std::uint64_t raw_payload_size = 0;
-            std::uint64_t stored_payload_size = 0;
-            bool has_compressed_chunk = false;
-            std::uint64_t payload_offset = std::numeric_limits<std::uint64_t>::max();
-            for (const auto& chunk : chunks.value()) {
-                // Current BA2 DX10 record fields bound these totals below UInt64 max,
-                // but keep the public metadata boundary checked so future chunk-size
-                // widening cannot expose wrapped sizes.
-                if (!add_fits_u64(raw_payload_size, chunk.raw_size, raw_payload_size)) {
-                    return error{error_code::format_error,
-                                 "BA2 DX10 raw payload aggregate size overflows"};
+    return build_sorted_entries(
+        records.size(), dx10_wording,
+        [&](std::vector<entry_metadata>& entries,
+            std::unordered_set<std::string>& seen_canonical_paths) -> result<void> {
+            for (std::size_t index = 0; index < records.size(); ++index) {
+                auto named = name_record(names[index], records[index].identity,
+                                         seen_canonical_paths, dx10_wording);
+                if (!named) {
+                    return named.error();
                 }
-                if (!add_fits_u64(stored_payload_size, chunk.stored_size, stored_payload_size)) {
-                    return error{error_code::format_error,
-                                 "BA2 DX10 stored payload aggregate size overflows"};
+
+                auto chunks = public_chunks_for(records[index], profile);
+                if (!chunks) {
+                    return chunks.error();
                 }
-                payload_offset = std::min(payload_offset, chunk.payload_offset);
-                has_compressed_chunk =
-                    has_compressed_chunk || chunk.compression != entry_compression::none;
+
+                std::uint64_t raw_payload_size = 0;
+                std::uint64_t stored_payload_size = 0;
+                bool has_compressed_chunk = false;
+                std::uint64_t payload_offset = std::numeric_limits<std::uint64_t>::max();
+                for (const auto& chunk : chunks.value()) {
+                    // Current BA2 DX10 record fields bound these totals below UInt64 max,
+                    // but keep the public metadata boundary checked so future chunk-size
+                    // widening cannot expose wrapped sizes.
+                    if (!add_fits_u64(raw_payload_size, chunk.raw_size, raw_payload_size)) {
+                        return error{error_code::format_error,
+                                     "BA2 DX10 raw payload aggregate size overflows"};
+                    }
+                    if (!add_fits_u64(stored_payload_size, chunk.stored_size,
+                                      stored_payload_size)) {
+                        return error{error_code::format_error,
+                                     "BA2 DX10 stored payload aggregate size overflows"};
+                    }
+                    payload_offset = std::min(payload_offset, chunk.payload_offset);
+                    has_compressed_chunk =
+                        has_compressed_chunk || chunk.compression != entry_compression::none;
+                }
+
+                std::uint64_t entry_raw_size = 0;
+                if (!add_fits_u64(reconstructed_dds_header_size, raw_payload_size,
+                                  entry_raw_size)) {
+                    return error{error_code::format_error,
+                                 "BA2 DX10 reconstructed DDS size overflows"};
+                }
+
+                const auto array_size = inferred_array_size(records[index]);
+                const auto is_cubemap = records[index].cube_maps_raw == ba2_dx10_cubemap_raw;
+                texture_metadata texture{records[index].width,
+                                         records[index].height,
+                                         records[index].num_mips,
+                                         records[index].dxgi_format,
+                                         array_size,
+                                         is_cubemap,
+                                         records[index].unknown_tex,
+                                         records[index].cube_maps_raw,
+                                         std::move(chunks.value())};
+
+                auto entry = entry_metadata{
+                    std::move(named.value().canonical_path),
+                    std::move(named.value().display_path),
+                    entry_raw_size,
+                    stored_payload_size,
+                    payload_offset,
+                    records[index].identity.name_hash,
+                    has_compressed_chunk ? profile.default_compression() : entry_compression::none,
+                    records[index].unknown_tex,
+                    false,
+                    0U,
+                    std::move(texture)};
+                // Assigned rather than appended positionally; see the matching note
+                // in `materialize_gnrl_entries`.
+                entry.record_identity_mismatch = named.value().record_identity_mismatch;
+                entries.push_back(std::move(entry));
             }
-
-            std::uint64_t entry_raw_size = 0;
-            if (!add_fits_u64(reconstructed_dds_header_size, raw_payload_size, entry_raw_size)) {
-                return error{error_code::format_error, "BA2 DX10 reconstructed DDS size overflows"};
-            }
-
-            const auto array_size = inferred_array_size(records[index]);
-            const auto is_cubemap = records[index].cube_maps_raw == ba2_dx10_cubemap_raw;
-            texture_metadata texture{records[index].width,
-                                     records[index].height,
-                                     records[index].num_mips,
-                                     records[index].dxgi_format,
-                                     array_size,
-                                     is_cubemap,
-                                     records[index].unknown_tex,
-                                     records[index].cube_maps_raw,
-                                     std::move(chunks.value())};
-
-            auto entry = entry_metadata{
-                std::move(named.value().canonical_path),
-                std::move(named.value().display_path),
-                entry_raw_size,
-                stored_payload_size,
-                payload_offset,
-                records[index].name_hash,
-                has_compressed_chunk ? profile.default_compression() : entry_compression::none,
-                records[index].unknown_tex,
-                false,
-                0U,
-                std::move(texture)};
-            // Assigned rather than appended positionally; see the matching note
-            // in `materialize_gnrl_entries`.
-            entry.record_identity_mismatch = named.value().record_identity_mismatch;
-            entries.push_back(std::move(entry));
-        }
-
-        std::sort(entries.begin(), entries.end(),
-                  [](const entry_metadata& lhs, const entry_metadata& rhs) {
-                      return lhs.path < rhs.path;
-                  });
-        return entries;
-    } catch (const std::bad_alloc&) {
-        return detail::metadata_allocation_error("BA2 DX10 entry metadata");
-    } catch (const std::length_error&) {
-        return detail::metadata_allocation_error("BA2 DX10 entry metadata");
-    }
+            return {};
+        });
 }
 
 /// Materializes checked BA2 DX10 records, chunks, count-delimited names, and metadata.
@@ -976,8 +980,7 @@ result<opened_ba2_archive> open_dx10_archive(const detail::host_file_observation
     // BSArchPro writes the DX10 filename table after every payload, so the table
     // is bounded by the archive rather than by the first payload offset. It is
     // count-delimited, so padding after the last encoded name is never read.
-    auto filenames = read_filename_table(observation, header.filename_table_offset,
-                                         header.file_count, dx10_wording);
+    auto filenames = read_filename_table(observation, header, dx10_wording);
     if (!filenames) {
         return filenames.error();
     }
