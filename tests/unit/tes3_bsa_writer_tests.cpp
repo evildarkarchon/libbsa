@@ -327,6 +327,56 @@ std::vector<std::string> sort_paths_by_tes3_hash(std::initializer_list<std::stri
     return ordered;
 }
 
+struct expected_tes3_payload_placement {
+    std::string archive_path;
+    std::vector<std::byte> payload;
+    std::uint32_t raw_tes3_data_offset{0};
+};
+
+/// Writes a TES3 archive from `expected_entries` (staged in reverse order so
+/// `hash_tes3` sorting is exercised), checks every raw file record and total
+/// archive byte length, and reopens through `archive_reader::open` to check
+/// resolved offsets and extracted bytes.
+void require_tes3_payload_placement(
+    std::string archive_name, std::span<const expected_tes3_payload_placement> expected_entries) {
+    libbsa::tes3_bsa_writer_options options;
+    options.overwrite_existing = true;
+    libbsa::tes3_bsa_writer writer{options};
+    for (auto it = expected_entries.rbegin(); it != expected_entries.rend(); ++it) {
+        REQUIRE(writer.add_bytes(it->archive_path, it->payload).has_value());
+    }
+
+    const auto archive = output_path(std::move(archive_name));
+    const auto archive_utf8 = utf8_string_from_path(archive);
+    REQUIRE(writer.write_to(archive_utf8).has_value());
+
+    const auto bytes = read_binary_file(archive);
+    const auto data_section_start = data_section_start_from_tes3_bytes(bytes);
+    const auto direct = direct_tes3_entries_from_bytes(bytes);
+
+    std::size_t expected_payload_bytes = 0U;
+    REQUIRE(direct.size() == expected_entries.size());
+    for (std::size_t index = 0U; index < expected_entries.size(); ++index) {
+        const auto& expected = expected_entries[index];
+        CAPTURE(index, expected.archive_path);
+        CHECK(direct[index].original_path == expected.archive_path);
+        CHECK(direct[index].raw_tes3_data_offset == expected.raw_tes3_data_offset);
+        CHECK(direct[index].raw_size == expected.payload.size());
+        expected_payload_bytes += expected.payload.size();
+    }
+    CHECK(bytes.size() == static_cast<std::size_t>(data_section_start) + expected_payload_bytes);
+
+    auto opened = libbsa::archive_reader::open(archive_utf8);
+    REQUIRE(opened.has_value());
+    for (const auto& expected : expected_entries) {
+        CAPTURE(expected.archive_path);
+        const auto found = require_finds_entry(opened.value(), expected.archive_path);
+        CHECK(found.payload_offset ==
+              static_cast<std::uint64_t>(data_section_start) + expected.raw_tes3_data_offset);
+        require_extracts_bytes(opened.value(), expected.archive_path, expected.payload);
+    }
+}
+
 /// Removes one temporary test file on scope exit.
 class scoped_file_cleanup final {
    public:
@@ -376,6 +426,12 @@ void create_sparse_file_or_skip(const std::filesystem::path& path, std::uint64_t
     target_size.QuadPart = static_cast<LONGLONG>(logical_size);
     REQUIRE(::SetFilePointerEx(handle, target_size, nullptr, FILE_BEGIN) != FALSE);
     REQUIRE(::SetEndOfFile(handle) != FALSE);
+}
+
+std::uint64_t current_process_read_transfer_bytes() {
+    IO_COUNTERS counters{};
+    REQUIRE(::GetProcessIoCounters(::GetCurrentProcess(), &counters) != FALSE);
+    return static_cast<std::uint64_t>(counters.ReadTransferCount);
 }
 
 }  // namespace
@@ -909,38 +965,13 @@ TEST_CASE("tes3_bsa_writer places payloads sequentially from data-section offset
             {"Meshes\\Placement\\Alpha.nif", "Meshes\\Placement\\Beta.nif"});
         const auto first_payload = bytes_from_text("abcd");
         const auto second_payload = bytes_from_text("12345678");
+        const std::array expected{
+            expected_tes3_payload_placement{ordered[0], first_payload, 0U},
+            expected_tes3_payload_placement{ordered[1], second_payload,
+                                            static_cast<std::uint32_t>(first_payload.size())},
+        };
 
-        libbsa::tes3_bsa_writer_options options;
-        options.overwrite_existing = true;
-        libbsa::tes3_bsa_writer writer{options};
-        REQUIRE(writer.add_bytes(ordered[1], second_payload).has_value());
-        REQUIRE(writer.add_bytes(ordered[0], first_payload).has_value());
-
-        const auto archive = output_path("placement-base-offset-zero.bsa");
-        REQUIRE(writer.write_to(utf8_string_from_path(archive)).has_value());
-
-        const auto bytes = read_binary_file(archive);
-        const auto data_section_start = data_section_start_from_tes3_bytes(bytes);
-        const auto direct = direct_tes3_entries_from_bytes(bytes);
-
-        REQUIRE(direct.size() == 2U);
-        CHECK(direct[0].original_path == ordered[0]);
-        CHECK(direct[0].raw_tes3_data_offset == 0U);
-        CHECK(direct[0].raw_size == first_payload.size());
-        CHECK(direct[1].original_path == ordered[1]);
-        CHECK(direct[1].raw_tes3_data_offset == first_payload.size());
-        CHECK(direct[1].raw_size == second_payload.size());
-        CHECK(bytes.size() == static_cast<std::size_t>(data_section_start) + first_payload.size() +
-                                  second_payload.size());
-
-        auto opened = libbsa::archive_reader::open(utf8_string_from_path(archive));
-        REQUIRE(opened.has_value());
-        CHECK(require_finds_entry(opened.value(), ordered[0]).payload_offset ==
-              static_cast<std::uint64_t>(data_section_start));
-        CHECK(require_finds_entry(opened.value(), ordered[1]).payload_offset ==
-              static_cast<std::uint64_t>(data_section_start) + first_payload.size());
-        require_extracts_bytes(opened.value(), ordered[0], first_payload);
-        require_extracts_bytes(opened.value(), ordered[1], second_payload);
+        require_tes3_payload_placement("placement-base-offset-zero.bsa", expected);
     }
 
     SECTION(
@@ -952,38 +983,14 @@ TEST_CASE("tes3_bsa_writer places payloads sequentially from data-section offset
             sort_paths_by_tes3_hash({"Meshes\\Placement\\CopyA.nif", "Meshes\\Placement\\CopyB.nif",
                                      "Meshes\\Placement\\CopyC.nif"});
         const auto payload = bytes_from_text("same");
+        const auto stride = static_cast<std::uint32_t>(payload.size());
+        const std::array expected{
+            expected_tes3_payload_placement{ordered[0], payload, 0U},
+            expected_tes3_payload_placement{ordered[1], payload, stride},
+            expected_tes3_payload_placement{ordered[2], payload, 2U * stride},
+        };
 
-        libbsa::tes3_bsa_writer_options options;
-        options.overwrite_existing = true;
-        libbsa::tes3_bsa_writer writer{options};
-        REQUIRE(writer.add_bytes(ordered[2], payload).has_value());
-        REQUIRE(writer.add_bytes(ordered[0], payload).has_value());
-        REQUIRE(writer.add_bytes(ordered[1], payload).has_value());
-
-        const auto archive = output_path("placement-distinct-identical-bytes.bsa");
-        REQUIRE(writer.write_to(utf8_string_from_path(archive)).has_value());
-
-        const auto bytes = read_binary_file(archive);
-        const auto data_section_start = data_section_start_from_tes3_bytes(bytes);
-        const auto direct = direct_tes3_entries_from_bytes(bytes);
-
-        REQUIRE(direct.size() == 3U);
-        for (std::size_t index = 0U; index < ordered.size(); ++index) {
-            CHECK(direct[index].original_path == ordered[index]);
-            CHECK(direct[index].raw_size == payload.size());
-            CHECK(direct[index].raw_tes3_data_offset ==
-                  static_cast<std::uint32_t>(index * payload.size()));
-        }
-        CHECK(bytes.size() == static_cast<std::size_t>(data_section_start) + (3U * payload.size()));
-
-        auto opened = libbsa::archive_reader::open(utf8_string_from_path(archive));
-        REQUIRE(opened.has_value());
-        for (std::size_t index = 0U; index < ordered.size(); ++index) {
-            const auto found = require_finds_entry(opened.value(), ordered[index]);
-            CHECK(found.payload_offset ==
-                  static_cast<std::uint64_t>(data_section_start) + (index * payload.size()));
-            require_extracts_bytes(opened.value(), ordered[index], payload);
-        }
+        require_tes3_payload_placement("placement-distinct-identical-bytes.bsa", expected);
     }
 }
 
@@ -996,125 +1003,39 @@ TEST_CASE("tes3_bsa_writer applies the zero-length Payload Placement cursor matr
             {"Meshes\\Zero\\First.nif", "Meshes\\Zero\\Middle.nif", "Meshes\\Zero\\Last.nif"});
         const auto first_payload = bytes_from_text("abcd");
         const auto last_payload = bytes_from_text("xy");
+        const auto first_size = static_cast<std::uint32_t>(first_payload.size());
+        const std::array expected{
+            expected_tes3_payload_placement{ordered[0], first_payload, 0U},
+            expected_tes3_payload_placement{ordered[1], empty, first_size},
+            expected_tes3_payload_placement{ordered[2], last_payload, first_size},
+        };
 
-        libbsa::tes3_bsa_writer_options options;
-        options.overwrite_existing = true;
-        libbsa::tes3_bsa_writer writer{options};
-        REQUIRE(writer.add_bytes(ordered[2], last_payload).has_value());
-        REQUIRE(writer.add_bytes(ordered[1], empty).has_value());
-        REQUIRE(writer.add_bytes(ordered[0], first_payload).has_value());
-
-        const auto archive = output_path("placement-zero-middle.bsa");
-        REQUIRE(writer.write_to(utf8_string_from_path(archive)).has_value());
-
-        const auto bytes = read_binary_file(archive);
-        const auto data_section_start = data_section_start_from_tes3_bytes(bytes);
-        const auto direct = direct_tes3_entries_from_bytes(bytes);
-
-        REQUIRE(direct.size() == 3U);
-        CHECK(direct[0].original_path == ordered[0]);
-        CHECK(direct[0].raw_tes3_data_offset == 0U);
-        CHECK(direct[0].raw_size == first_payload.size());
-        CHECK(direct[1].original_path == ordered[1]);
-        CHECK(direct[1].raw_tes3_data_offset == first_payload.size());
-        CHECK(direct[1].raw_size == 0U);
-        CHECK(direct[2].original_path == ordered[2]);
-        CHECK(direct[2].raw_tes3_data_offset == first_payload.size());
-        CHECK(direct[2].raw_size == last_payload.size());
-        CHECK(bytes.size() == static_cast<std::size_t>(data_section_start) + first_payload.size() +
-                                  last_payload.size());
-
-        auto opened = libbsa::archive_reader::open(utf8_string_from_path(archive));
-        REQUIRE(opened.has_value());
-        CHECK(require_finds_entry(opened.value(), ordered[0]).payload_offset ==
-              static_cast<std::uint64_t>(data_section_start));
-        CHECK(require_finds_entry(opened.value(), ordered[1]).payload_offset ==
-              static_cast<std::uint64_t>(data_section_start) + first_payload.size());
-        CHECK(require_finds_entry(opened.value(), ordered[2]).payload_offset ==
-              static_cast<std::uint64_t>(data_section_start) + first_payload.size());
-        require_extracts_bytes(opened.value(), ordered[0], first_payload);
-        require_extracts_bytes(opened.value(), ordered[1], empty);
-        require_extracts_bytes(opened.value(), ordered[2], last_payload);
+        require_tes3_payload_placement("placement-zero-middle.bsa", expected);
     }
 
     SECTION("mixed {empty, non-empty, empty} places leading and trailing empties at the cursor") {
         const auto ordered = sort_paths_by_tes3_hash(
             {"Meshes\\Zero\\Lead.nif", "Meshes\\Zero\\Body.nif", "Meshes\\Zero\\Trail.nif"});
         const auto body_payload = bytes_from_text("payload");
+        const auto body_size = static_cast<std::uint32_t>(body_payload.size());
+        const std::array expected{
+            expected_tes3_payload_placement{ordered[0], empty, 0U},
+            expected_tes3_payload_placement{ordered[1], body_payload, 0U},
+            expected_tes3_payload_placement{ordered[2], empty, body_size},
+        };
 
-        libbsa::tes3_bsa_writer_options options;
-        options.overwrite_existing = true;
-        libbsa::tes3_bsa_writer writer{options};
-        REQUIRE(writer.add_bytes(ordered[2], empty).has_value());
-        REQUIRE(writer.add_bytes(ordered[1], body_payload).has_value());
-        REQUIRE(writer.add_bytes(ordered[0], empty).has_value());
-
-        const auto archive = output_path("placement-zero-lead-trail.bsa");
-        REQUIRE(writer.write_to(utf8_string_from_path(archive)).has_value());
-
-        const auto bytes = read_binary_file(archive);
-        const auto data_section_start = data_section_start_from_tes3_bytes(bytes);
-        const auto direct = direct_tes3_entries_from_bytes(bytes);
-
-        REQUIRE(direct.size() == 3U);
-        CHECK(direct[0].original_path == ordered[0]);
-        CHECK(direct[0].raw_tes3_data_offset == 0U);
-        CHECK(direct[0].raw_size == 0U);
-        CHECK(direct[1].original_path == ordered[1]);
-        CHECK(direct[1].raw_tes3_data_offset == 0U);
-        CHECK(direct[1].raw_size == body_payload.size());
-        CHECK(direct[2].original_path == ordered[2]);
-        CHECK(direct[2].raw_tes3_data_offset == body_payload.size());
-        CHECK(direct[2].raw_size == 0U);
-        CHECK(bytes.size() == static_cast<std::size_t>(data_section_start) + body_payload.size());
-
-        auto opened = libbsa::archive_reader::open(utf8_string_from_path(archive));
-        REQUIRE(opened.has_value());
-        CHECK(require_finds_entry(opened.value(), ordered[0]).payload_offset ==
-              static_cast<std::uint64_t>(data_section_start));
-        CHECK(require_finds_entry(opened.value(), ordered[1]).payload_offset ==
-              static_cast<std::uint64_t>(data_section_start));
-        CHECK(require_finds_entry(opened.value(), ordered[2]).payload_offset ==
-              static_cast<std::uint64_t>(data_section_start) + body_payload.size());
-        require_extracts_bytes(opened.value(), ordered[0], empty);
-        require_extracts_bytes(opened.value(), ordered[1], body_payload);
-        require_extracts_bytes(opened.value(), ordered[2], empty);
+        require_tes3_payload_placement("placement-zero-lead-trail.bsa", expected);
     }
 
     SECTION("empty-only {empty, empty} leaves the cursor at data-section offset zero") {
         const auto ordered =
             sort_paths_by_tes3_hash({"Meshes\\Zero\\EmptyA.nif", "Meshes\\Zero\\EmptyB.nif"});
+        const std::array expected{
+            expected_tes3_payload_placement{ordered[0], empty, 0U},
+            expected_tes3_payload_placement{ordered[1], empty, 0U},
+        };
 
-        libbsa::tes3_bsa_writer_options options;
-        options.overwrite_existing = true;
-        libbsa::tes3_bsa_writer writer{options};
-        REQUIRE(writer.add_bytes(ordered[1], empty).has_value());
-        REQUIRE(writer.add_bytes(ordered[0], empty).has_value());
-
-        const auto archive = output_path("placement-zero-only.bsa");
-        REQUIRE(writer.write_to(utf8_string_from_path(archive)).has_value());
-
-        const auto bytes = read_binary_file(archive);
-        const auto data_section_start = data_section_start_from_tes3_bytes(bytes);
-        const auto direct = direct_tes3_entries_from_bytes(bytes);
-
-        REQUIRE(direct.size() == 2U);
-        CHECK(direct[0].original_path == ordered[0]);
-        CHECK(direct[0].raw_tes3_data_offset == 0U);
-        CHECK(direct[0].raw_size == 0U);
-        CHECK(direct[1].original_path == ordered[1]);
-        CHECK(direct[1].raw_tes3_data_offset == 0U);
-        CHECK(direct[1].raw_size == 0U);
-        CHECK(bytes.size() == static_cast<std::size_t>(data_section_start));
-
-        auto opened = libbsa::archive_reader::open(utf8_string_from_path(archive));
-        REQUIRE(opened.has_value());
-        CHECK(require_finds_entry(opened.value(), ordered[0]).payload_offset ==
-              static_cast<std::uint64_t>(data_section_start));
-        CHECK(require_finds_entry(opened.value(), ordered[1]).payload_offset ==
-              static_cast<std::uint64_t>(data_section_start));
-        require_extracts_bytes(opened.value(), ordered[0], empty);
-        require_extracts_bytes(opened.value(), ordered[1], empty);
+        require_tes3_payload_placement("placement-zero-only.bsa", expected);
     }
 }
 
@@ -1137,13 +1058,19 @@ TEST_CASE("tes3_bsa_writer rejects uint32_t payload span and disk source size ov
                 .has_value());
         REQUIRE(writer.add_bytes("Meshes\\Oversize\\Tail.nif", bytes_from_text("x")).has_value());
 
-        auto written = writer.write_to(utf8_string_from_path(archive));
+        const auto archive_utf8 = utf8_string_from_path(archive);
+        const auto read_bytes_before = current_process_read_transfer_bytes();
+        auto written = writer.write_to(archive_utf8);
+        const auto read_bytes_after = current_process_read_transfer_bytes();
 
         REQUIRE_FALSE(written.has_value());
         CHECK(written.error().code == libbsa::error_code::format_error);
         // The diagnostic names TES3 so a caller packing several archives can tell
         // which one failed without instrumenting the library.
         CHECK(written.error().message.find("TES3") != std::string::npos);
+        // Span-overflow validation rejects the archive during Payload Placement
+        // before streaming any disk source bytes.
+        CHECK(read_bytes_after == read_bytes_before);
         // Metadata and Payload Placement validation complete before the
         // temporary output stream is opened, leaving no partial archive behind.
         CHECK_FALSE(std::filesystem::exists(archive));
@@ -1163,11 +1090,15 @@ TEST_CASE("tes3_bsa_writer rejects uint32_t payload span and disk source size ov
                               utf8_string_from_path(sparse_source.path()))
                     .has_value());
 
-        auto written = writer.write_to(utf8_string_from_path(archive));
+        const auto archive_utf8 = utf8_string_from_path(archive);
+        const auto read_bytes_before = current_process_read_transfer_bytes();
+        auto written = writer.write_to(archive_utf8);
+        const auto read_bytes_after = current_process_read_transfer_bytes();
 
         REQUIRE_FALSE(written.has_value());
         CHECK(written.error().code == libbsa::error_code::format_error);
         CHECK(written.error().message.find("TES3") != std::string::npos);
+        CHECK(read_bytes_after == read_bytes_before);
         CHECK_FALSE(std::filesystem::exists(archive));
     }
 }

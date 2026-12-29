@@ -249,9 +249,9 @@ result<void> stream_disk_payload_to_output(const detail::host_file_path& host_pa
         return observation.error();
     }
 
-    // The metadata was sized before reserving a publish path. Passing the
-    // expected size via whole_file fails if a caller mutates the source between
-    // preparation and finalization.
+    // The metadata was sized during the earlier preparation Host File
+    // Observation. Passing the expected size via whole_file fails if a caller
+    // mutates the source between preparation and finalization.
     return observation.value().stream(detail::whole_file{static_cast<std::uint64_t>(expected_size)},
                                       [&output](std::span<const std::byte> chunk) -> result<void> {
                                           return write_span_to_stream(output, chunk,
