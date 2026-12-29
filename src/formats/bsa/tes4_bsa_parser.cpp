@@ -676,8 +676,8 @@ result<std::vector<entry_metadata>> materialize_entries(const parse_context& con
 }
 
 /// Materializes the catalog from observed TES4 tables and the same Host File Observation.
-result<opened_bsa_archive> parse_tes4_bsa_archive_impl(const parse_context& context,
-                                                       std::span<const std::byte> table_bytes) {
+result<materialized_tes4_archive> parse_tes4_bsa_archive_impl(
+    const parse_context& context, std::span<const std::byte> table_bytes) {
     const auto& header = context.header;
     const auto& profile = context.profile;
     detail::binary_reader reader{table_bytes};
@@ -759,12 +759,12 @@ result<opened_bsa_archive> parse_tes4_bsa_archive_impl(const parse_context& cont
     // does not have to name the unrelated BA2 metadata optional in between.
     metadata.file_name_table_has_trailing_bytes = file_names.value().has_trailing_bytes;
     metadata.folder_name_table_length_mismatch = folder_blocks.value().folder_name_length_mismatch;
-    return opened_bsa_archive{std::move(metadata), std::move(entries.value())};
+    return materialized_tes4_archive{std::move(metadata), std::move(entries.value())};
 }
 
 }  // namespace
 
-result<opened_bsa_archive> materialize_tes4_bsa_archive(
+result<materialized_tes4_archive> materialize_tes4_bsa_archive(
     const detail::host_file_observation& observation, const tes4_bsa_profile& profile) {
     // BSA Archive Opening resolves the TES4 BSA Profile before table sizing,
     // so every version-derived decision shares that observation's header facts.

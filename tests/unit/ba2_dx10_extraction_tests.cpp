@@ -2,9 +2,6 @@
 
 #include <libbsa/libbsa.hpp>
 
-#include <detail/host_file_path.hpp>
-
-#include "formats/ba2/ba2_dx10_reader.hpp"
 #include "texture/directxtex_analyzer.hpp"
 
 #include <algorithm>
@@ -323,17 +320,13 @@ TEST_CASE("ba2_dx10_extract detects partial_sink writes after header output",
     auto opened = libbsa::archive_reader::open(generated_archive_path("ba2_dx10_fo4.ba2").string());
     REQUIRE(opened.has_value());
     const auto& expected = find_manifest_entry(manifest, "textures/generated/fo4raw.dds");
-    auto found = opened.value().find(expected.at("path").get<std::string>());
+    const auto entry_path = expected.at("path").get<std::string>();
+    auto found = opened.value().find(entry_path);
     REQUIRE(found.has_value());
     REQUIRE(found.value().has_value());
     partial_sink partial;
 
-    auto resolved_host_path =
-        libbsa::detail::resolve_host_file_path(generated_archive_path("ba2_dx10_fo4.ba2").string());
-    REQUIRE(resolved_host_path.has_value());
-
-    auto result = libbsa::formats::ba2::extract_ba2_dx10_payload(resolved_host_path.value(),
-                                                                 *found.value(), partial);
+    auto result = opened.value().extract(entry_path, partial);
 
     REQUIRE_FALSE(result.has_value());
     REQUIRE(result.error().code == libbsa::error_code::io_error);

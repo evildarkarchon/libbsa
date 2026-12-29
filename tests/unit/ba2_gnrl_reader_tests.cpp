@@ -3,10 +3,8 @@
 #include <libbsa/libbsa.hpp>
 
 #include "ba2_record_identity_warning_check.hpp"
-#include "formats/ba2/ba2_gnrl_reader.hpp"
 
 #include <detail/bethesda_hash.hpp>
-#include <detail/host_file_path.hpp>
 #include <detail/parser_primitives.hpp>
 
 #include <algorithm>
@@ -1137,10 +1135,8 @@ TEST_CASE("ba2_gnrl_compressed_fallbacks preserve fixture bytes",
     REQUIRE(saw_lz4_block);
 }
 
-TEST_CASE(
-    "ba2_gnrl_extract helper routes by metadata and detects partial_sink "
-    "writes",
-    "[unit][fixture][ba2_gnrl_extract]") {
+TEST_CASE("ba2_gnrl_extract routes by metadata and detects partial_sink writes",
+          "[unit][fixture][ba2_gnrl_extract]") {
     auto fo4 = libbsa::archive_reader::open(generated_archive_path("ba2_gnrl_fo4.ba2").string());
     REQUIRE(fo4.has_value());
     auto raw_entry = fo4.value().find("meshes/mixedcase/probe.nif");
@@ -1149,12 +1145,7 @@ TEST_CASE(
     REQUIRE(raw_entry.value()->compression == libbsa::entry_compression::none);
     partial_sink partial;
 
-    auto resolved_fo4_path =
-        libbsa::detail::resolve_host_file_path(generated_archive_path("ba2_gnrl_fo4.ba2").string());
-    REQUIRE(resolved_fo4_path.has_value());
-
-    auto partial_result = libbsa::formats::ba2::extract_ba2_gnrl_payload(
-        resolved_fo4_path.value(), *raw_entry.value(), partial);
+    auto partial_result = fo4.value().extract("meshes/mixedcase/probe.nif", partial);
 
     REQUIRE_FALSE(partial_result.has_value());
     REQUIRE(partial_result.error().code == libbsa::error_code::io_error);
@@ -1169,12 +1160,7 @@ TEST_CASE(
     REQUIRE(lz4_entry.value()->compression == libbsa::entry_compression::lz4_block);
     collecting_sink lz4_sink;
 
-    auto resolved_sfv3_path = libbsa::detail::resolve_host_file_path(
-        generated_archive_path("ba2_gnrl_sfv3.ba2").string());
-    REQUIRE(resolved_sfv3_path.has_value());
-
-    auto lz4_result = libbsa::formats::ba2::extract_ba2_gnrl_payload(resolved_sfv3_path.value(),
-                                                                     *lz4_entry.value(), lz4_sink);
+    auto lz4_result = sfv3.value().extract("geometries/packed/block.mesh", lz4_sink);
 
     REQUIRE(lz4_result.has_value());
     const auto& expected_lz4 =
