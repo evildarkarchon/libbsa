@@ -65,13 +65,6 @@ detail::host_file_context tes4_extraction_host_context() noexcept {
                                      "TES4 BSA payload bytes"};
 }
 
-std::uint32_t read_u32_le(std::span<const std::byte> bytes) noexcept {
-    return static_cast<std::uint32_t>(std::to_integer<unsigned char>(bytes[0])) |
-           (static_cast<std::uint32_t>(std::to_integer<unsigned char>(bytes[1])) << 8U) |
-           (static_cast<std::uint32_t>(std::to_integer<unsigned char>(bytes[2])) << 16U) |
-           (static_cast<std::uint32_t>(std::to_integer<unsigned char>(bytes[3])) << 24U);
-}
-
 detail::compression_method compression_method_for(entry_compression compression) noexcept {
     switch (compression) {
         case entry_compression::none:
@@ -113,8 +106,12 @@ result<void> extract_tes4_file_payload(const detail::host_file_observation& obse
     if (!read_prefix) {
         return read_prefix.error();
     }
-    const auto expected_size = read_u32_le(expected_size_bytes);
-    if (expected_size != entry.raw_size) {
+    detail::binary_reader prefix_reader{expected_size_bytes};
+    const auto expected_size = prefix_reader.read_u32_le();
+    if (!expected_size) {
+        return expected_size.error();
+    }
+    if (expected_size.value() != entry.raw_size) {
         return error{error_code::format_error,
                      "TES4 BSA compressed payload size prefix does not match metadata"};
     }
@@ -127,7 +124,7 @@ result<void> extract_tes4_file_payload(const detail::host_file_observation& obse
         compression_method_for(entry.compression), observation,
         detail::observed_range{compressed_payload_offset, payload_size - 4U,
                                "TES4 BSA compressed payload"},
-        expected_size, sink);
+        expected_size.value(), sink);
 }
 
 /// Extracts one TES4-family entry by reopening the already-resolved host

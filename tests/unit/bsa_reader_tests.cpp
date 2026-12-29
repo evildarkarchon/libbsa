@@ -4,6 +4,7 @@
 #include "formats/bsa/tes4_bsa_parser.hpp"
 #include "formats/bsa/tes4_bsa_profile.hpp"
 #include "support/scoped_native_file_handle.hpp"
+#include "support/scoped_temp_archive.hpp"
 
 #include <detail/host_file.hpp>
 
@@ -18,7 +19,6 @@
 #include <windows.h>
 
 #include <array>
-#include <atomic>
 #include <barrier>
 #include <cstddef>
 #include <cstdint>
@@ -32,49 +32,6 @@
 #include <vector>
 
 namespace {
-
-/// Owns one temporary BSA fixture; committed and retail archives are never modified.
-class temporary_archive final {
-   public:
-    /// Allocates a path unique to this test process and fixture instance.
-    temporary_archive() {
-        static std::atomic_uint64_t sequence{0U};
-        path_ = std::filesystem::temp_directory_path() /
-                ("libbsa-bsa-opening-" +
-                 std::to_string(static_cast<std::uint64_t>(::GetCurrentProcessId())) + "-" +
-                 std::to_string(sequence.fetch_add(1U, std::memory_order_relaxed)) + ".bsa");
-    }
-
-    /// Removes only this temporary fixture, including after a failed assertion.
-    ~temporary_archive() {
-        std::error_code ignored;
-        std::filesystem::remove(path_, ignored);
-    }
-
-    temporary_archive(const temporary_archive&) = delete;
-    temporary_archive& operator=(const temporary_archive&) = delete;
-
-    [[nodiscard]] const std::filesystem::path& path() const noexcept { return path_; }
-
-    /// Copies a committed generated fixture to a private mutable host file.
-    void copy_generated(std::string_view filename) const {
-        const auto source = std::filesystem::path{LIBBSA_SOURCE_DIR} / "tests" / "fixtures" /
-                            "generated" / "archives" / filename;
-        REQUIRE(std::filesystem::copy_file(source, path_));
-    }
-
-    /// Writes exactly the supplied synthetic bytes before any native handles are acquired.
-    void write(std::span<const std::byte> bytes) const {
-        std::ofstream output{path_, std::ios::binary | std::ios::trunc};
-        REQUIRE(output.is_open());
-        output.write(reinterpret_cast<const char*>(bytes.data()),
-                     static_cast<std::streamsize>(bytes.size()));
-        REQUIRE(output.good());
-    }
-
-   private:
-    std::filesystem::path path_;
-};
 
 constexpr auto supported_fixtures = std::to_array<std::string_view>(
     {"tes3_success.bsa", "tes4_v103.bsa", "tes4_v104.bsa", "tes4_v105.bsa"});
@@ -99,7 +56,7 @@ TEST_CASE("BSA Archive Opening rejects existing write or delete access despite p
         for (const DWORD access : {GENERIC_WRITE, DELETE}) {
             INFO(filename);
             INFO("existing access=" << access);
-            temporary_archive archive;
+            libbsa::tests::scoped_temp_archive archive{"libbsa-bsa-opening", ".bsa"};
             archive.copy_generated(filename);
             const libbsa::tests::scoped_native_file_handle conflicting_handle{
                 archive.path(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE};
@@ -117,7 +74,7 @@ TEST_CASE("BSA Archive Opening coexists with an existing native reader",
           "[unit][fixture][bsa_archive_opening][windows_sharing]") {
     for (const auto filename : supported_fixtures) {
         INFO(filename);
-        temporary_archive archive;
+        libbsa::tests::scoped_temp_archive archive{"libbsa-bsa-opening", ".bsa"};
         archive.copy_generated(filename);
         const libbsa::tests::scoped_native_file_handle existing_reader{archive.path(), GENERIC_READ,
                                                                        FILE_SHARE_READ};
@@ -136,7 +93,7 @@ TEST_CASE("BSA Archive Opening permits concurrent metadata readers",
           "[unit][fixture][bsa_archive_opening][windows_sharing]") {
     for (const auto filename : supported_fixtures) {
         INFO(filename);
-        temporary_archive archive;
+        libbsa::tests::scoped_temp_archive archive{"libbsa-bsa-opening", ".bsa"};
         archive.copy_generated(filename);
         const auto path = archive.path().string();
         constexpr std::size_t reader_count = 8U;
@@ -165,7 +122,7 @@ TEST_CASE("BSA Archive Opening releases its host session while the returned read
           "[unit][fixture][bsa_archive_opening][windows_sharing]") {
     for (const auto filename : supported_fixtures) {
         INFO(filename);
-        temporary_archive archive;
+        libbsa::tests::scoped_temp_archive archive{"libbsa-bsa-opening", ".bsa"};
         archive.copy_generated(filename);
         auto opened = libbsa::archive_reader::open(archive.path().string());
         REQUIRE(opened.has_value());
@@ -189,7 +146,7 @@ TEST_CASE("BSA Archive Opening rejects every truncated fixed header and releases
             generated_header(filename, filename == "tes3_success.bsa" ? 12U : 36U);
         for (std::size_t size = 0U; size < full_header.size(); ++size) {
             INFO("prefix bytes=" << size);
-            temporary_archive archive;
+            libbsa::tests::scoped_temp_archive archive{"libbsa-bsa-opening", ".bsa"};
             archive.write(std::span{full_header}.first(size));
 
             auto opened = libbsa::archive_reader::open(archive.path().string());
@@ -212,7 +169,7 @@ TEST_CASE("BSA Archive Opening reports unsupported TES4 versions before fixed he
     header[7] = std::byte{0};
     for (std::size_t size = 8U; size < header.size(); ++size) {
         INFO("prefix bytes=" << size);
-        temporary_archive archive;
+        libbsa::tests::scoped_temp_archive archive{"libbsa-bsa-opening", ".bsa"};
         archive.write(std::span{header}.first(size));
 
         auto opened = libbsa::archive_reader::open(archive.path().string());
@@ -235,7 +192,7 @@ TEST_CASE(
 
     for (const auto filename : supported_fixtures) {
         INFO(filename);
-        temporary_archive archive;
+        libbsa::tests::scoped_temp_archive archive{"libbsa-bsa-opening", ".bsa"};
         archive.copy_generated(filename);
 
         auto observation =
@@ -254,7 +211,7 @@ TEST_CASE(
         CHECK(exclusive_writer.valid());
     }
 
-    temporary_archive invalid_archive;
+    libbsa::tests::scoped_temp_archive invalid_archive{"libbsa-bsa-opening", ".bsa"};
     const std::array<std::byte, 4U> bad_magic{std::byte{'N'}, std::byte{'O'}, std::byte{'P'},
                                               std::byte{'E'}};
     invalid_archive.write(bad_magic);
@@ -296,7 +253,7 @@ TEST_CASE("TES4 BSA materialization rejects a mismatched TES4 BSA Profile before
 
     // Full v103 archive paired with a v104 profile.
     {
-        temporary_archive archive;
+        libbsa::tests::scoped_temp_archive archive{"libbsa-bsa-opening", ".bsa"};
         archive.copy_generated("tes4_v103.bsa");
         expect_profile_mismatch(archive.path(), 104U);
     }
@@ -305,7 +262,7 @@ TEST_CASE("TES4 BSA materialization rejects a mismatched TES4 BSA Profile before
     // proves header.version != profile.version() runs immediately after parsing the fixed header,
     // before profile-derived table sizing can reject the short file.
     {
-        temporary_archive archive;
+        libbsa::tests::scoped_temp_archive archive{"libbsa-bsa-opening", ".bsa"};
         archive.write(generated_header("tes4_v103.bsa", 36U));
         expect_profile_mismatch(archive.path(), 105U);
     }

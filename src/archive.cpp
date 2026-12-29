@@ -135,8 +135,9 @@ result<archive_reader> archive_reader::open(std::string_view host_path) {
                                         std::vector<entry_metadata> entries,
                                         extract_entry_callback extract) {
         // Parsers already materialized a canonical, duplicate-free, sorted
-        // Archive Entry Catalog. Open only stores that catalog and selects the
-        // family-specific payload extractor.
+        // Archive Entry Catalog, and family opening (`open_bsa_archive` /
+        // `open_ba2_archive`) already selected the payload extractor. Open only
+        // stores that catalog and the family-bound payload extractor.
         archive_reader reader{metadata};
         reader.state_ =
             std::make_shared<state>(state{std::move(metadata), std::move(entries),

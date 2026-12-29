@@ -5,9 +5,10 @@
 #include <detail/bethesda_hash.hpp>
 #include <detail/parser_primitives.hpp>
 
+#include "support/scoped_temp_archive.hpp"
+
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -18,7 +19,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -292,35 +292,6 @@ class recording_sink final : public libbsa::payload_sink {
     std::vector<std::size_t> write_sizes;
 };
 
-/// Owns one temporary TES3 archive inside the test process's private temp root.
-class scoped_temp_archive final {
-   public:
-    explicit scoped_temp_archive(std::string_view stem) {
-        static std::atomic_uint64_t sequence{0U};
-        path_ = std::filesystem::temp_directory_path() /
-                (std::string{stem} + "-" +
-                 std::to_string(sequence.fetch_add(1U, std::memory_order_relaxed)) + ".bsa");
-    }
-
-    ~scoped_temp_archive() {
-        std::error_code ignored;
-        std::filesystem::remove(path_, ignored);
-    }
-
-    scoped_temp_archive(const scoped_temp_archive&) = delete;
-    scoped_temp_archive& operator=(const scoped_temp_archive&) = delete;
-
-    [[nodiscard]] const std::filesystem::path& path() const noexcept { return path_; }
-
-    [[nodiscard]] std::string utf8_path() const {
-        const auto utf8 = path_.u8string();
-        return {reinterpret_cast<const char*>(utf8.data()), utf8.size()};
-    }
-
-   private:
-    std::filesystem::path path_;
-};
-
 }  // namespace
 
 TEST_CASE("tes3_bsa_opening recognizes the Morrowind archive version",
@@ -485,7 +456,7 @@ TEST_CASE("tes3_bsa_extract streams raw payloads in bounded chunks and rejects p
     constexpr std::size_t expected_chunk_ceiling = 64U * 1024U;
     std::vector<std::byte> large_payload(expected_chunk_ceiling + 17U, std::byte{'x'});
 
-    scoped_temp_archive archive{"libbsa_tes3_extract_streaming"};
+    libbsa::tests::scoped_temp_archive archive{"libbsa_tes3_extract_streaming", ".bsa"};
     libbsa::tes3_bsa_writer writer;
     REQUIRE(writer.add_bytes("Raw/Path.txt", payload).has_value());
     REQUIRE(writer.add_bytes("Large/Path.bin", large_payload).has_value());
