@@ -1,9 +1,7 @@
 #include <libbsa/archive.hpp>
 
 #include "formats/ba2/ba2_reader.hpp"
-#include "formats/bsa/bsa_archive_opening.hpp"
-#include "formats/bsa/tes3_bsa_reader.hpp"
-#include "formats/bsa/tes4_bsa_reader.hpp"
+#include "formats/bsa/bsa_reader.hpp"
 
 #include <detail/archive_path.hpp>
 #include <detail/byte_vector.hpp>
@@ -171,11 +169,8 @@ result<archive_reader> archive_reader::open(std::string_view host_path) {
     if (!bsa_archive) {
         return bsa_archive.error();
     }
-    const auto extract = bsa_archive.value().metadata.variant == archive_variant::tes3
-                             ? formats::bsa::extract_tes3_bsa_payload
-                             : formats::bsa::extract_tes4_bsa_payload_from_file;
     return make_opened_reader(bsa_archive.value().metadata, std::move(bsa_archive.value().entries),
-                              extract);
+                              bsa_archive.value().extract);
 }
 
 result<archive_metadata> archive_reader::metadata() const {
