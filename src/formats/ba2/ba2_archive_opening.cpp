@@ -10,17 +10,9 @@
 #include <array>
 #include <cstddef>
 #include <span>
-#include <utility>
 
 namespace libbsa::formats::ba2 {
 namespace {
-
-detail::host_file_context ba2_archive_observation_context() noexcept {
-    return {"failed to open BA2 archive read session",
-            "failed to determine BA2 archive read session size",
-            "failed while reading BA2 archive metadata",
-            "BA2 archive changed during metadata reading", "BA2 archive metadata"};
-}
 
 /// Reads the bounded fixed-header prefix needed by every supported BA2 version.
 result<ba2_archive_header> read_authoritative_header(
@@ -47,15 +39,6 @@ result<opened_ba2_archive> open_ba2_archive(detail::host_file_observation observ
     }
 
     return materialize_ba2_gnrl_archive(observation, header.value());
-}
-
-result<opened_ba2_archive> open_ba2_archive(const detail::host_file_path& host_path) {
-    auto observation =
-        detail::host_file_observation::open(host_path, ba2_archive_observation_context());
-    if (!observation) {
-        return observation.error();
-    }
-    return open_ba2_archive(std::move(observation).value());
 }
 
 }  // namespace libbsa::formats::ba2

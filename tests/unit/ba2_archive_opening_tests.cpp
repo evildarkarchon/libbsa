@@ -1,8 +1,9 @@
+#include <libbsa/libbsa.hpp>
+
 #include "formats/ba2/ba2_archive_opening.hpp"
 #include "formats/ba2/ba2_constants.hpp"
 
 #include <detail/host_file.hpp>
-#include <detail/host_file_path.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -27,6 +28,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -142,12 +144,44 @@ void append_placeholder_gnrl_record(std::vector<std::byte>& bytes) {
     append_u32_le(bytes, libbsa::formats::ba2::ba2_record_sentinel);
 }
 
-/// Resolves a synthetic archive and opens it through the internal BA2 seam.
-libbsa::result<libbsa::formats::ba2::opened_ba2_archive> open_synthetic_ba2(
+/// Owns a real native handle so assertion failures cannot leave a sharing conflict behind.
+class scoped_handle final {
+   public:
+    /// Opens the existing fixture with the access and sharing contract under test.
+    scoped_handle(const std::filesystem::path& path, DWORD access, DWORD sharing)
+        : handle_{::CreateFileW(path.c_str(), access, sharing, nullptr, OPEN_EXISTING,
+                                FILE_ATTRIBUTE_NORMAL, nullptr)} {}
+
+    /// Releases any successfully opened native handle.
+    ~scoped_handle() {
+        if (handle_ != INVALID_HANDLE_VALUE) {
+            ::CloseHandle(handle_);
+        }
+    }
+
+    scoped_handle(const scoped_handle&) = delete;
+    scoped_handle& operator=(const scoped_handle&) = delete;
+
+    [[nodiscard]] bool valid() const noexcept { return handle_ != INVALID_HANDLE_VALUE; }
+
+   private:
+    HANDLE handle_;
+};
+
+/// Diagnostics used when opening a direct Host File Observation in BA2 seam tests.
+constexpr libbsa::detail::host_file_context ba2_test_observation_context{
+    "test failed to open BA2 observation", "test failed to inspect BA2 observation",
+    "test failed while reading BA2 observation", "test BA2 observation changed",
+    "test BA2 observation"};
+
+/// Opens a synthetic archive through a Host File Observation and invokes BA2
+/// Archive Opening directly for seam behaviors public dispatch cannot isolate.
+libbsa::result<libbsa::formats::ba2::opened_ba2_archive> open_synthetic_ba2_observation(
     const temporary_archive& archive) {
-    auto resolved = libbsa::detail::resolve_host_file_path(archive.path().string());
-    REQUIRE(resolved.has_value());
-    return libbsa::formats::ba2::open_ba2_archive(resolved.value());
+    auto observation = libbsa::detail::host_file_observation::open_native(
+        archive.path(), ba2_test_observation_context);
+    REQUIRE(observation.has_value());
+    return libbsa::formats::ba2::open_ba2_archive(std::move(observation).value());
 }
 
 /// Expected normalized result for one reader-supported BA2 header profile.
@@ -218,7 +252,7 @@ TEST_CASE("BA2 Archive Opening returns normalized supported profile metadata and
         archive.write(make_empty_ba2_header(profile.version, profile.subtype_magic,
                                             profile.compression_method));
 
-        auto opened = open_synthetic_ba2(archive);
+        auto opened = open_synthetic_ba2_observation(archive);
 
         REQUIRE(opened.has_value());
         CHECK(opened.value().subtype == profile.subtype);
@@ -251,21 +285,22 @@ TEST_CASE("BA2 Archive Opening materializes non-empty DX10 metadata from its sta
           "[unit][fixture][ba2_archive_opening][dx10]") {
     const auto fixture_path = std::filesystem::path{LIBBSA_SOURCE_DIR} / "tests" / "fixtures" /
                               "generated" / "archives" / "ba2_dx10_fo4.ba2";
-    auto resolved = libbsa::detail::resolve_host_file_path(fixture_path.string());
-    REQUIRE(resolved.has_value());
 
-    auto opened = libbsa::formats::ba2::open_ba2_archive(resolved.value());
+    auto opened = libbsa::archive_reader::open(fixture_path.string());
 
     REQUIRE(opened.has_value());
-    CHECK(opened.value().subtype == libbsa::formats::ba2::ba2_subtype::dx10);
-    CHECK(opened.value().metadata.type == libbsa::archive_type::ba2);
-    CHECK(opened.value().metadata.variant == libbsa::archive_variant::fallout4);
-    CHECK(opened.value().metadata.file_count == 3U);
-    REQUIRE(opened.value().entries.size() == 3U);
+    auto metadata = opened.value().metadata();
+    REQUIRE(metadata.has_value());
+    CHECK(metadata.value().type == libbsa::archive_type::ba2);
+    CHECK(metadata.value().variant == libbsa::archive_variant::fallout4);
+    CHECK(metadata.value().file_count == 3U);
+    auto entries = opened.value().entries();
+    REQUIRE(entries.has_value());
+    REQUIRE(entries.value().size() == 3U);
     const auto texture_entry = std::find_if(
-        opened.value().entries.begin(), opened.value().entries.end(),
+        entries.value().begin(), entries.value().end(),
         [](const auto& entry) { return entry.path == "textures/generated/fo4raw.dds"; });
-    REQUIRE(texture_entry != opened.value().entries.end());
+    REQUIRE(texture_entry != entries.value().end());
     // The BA2 name table stores "Textures/Generated/Fo4Raw.dds"; display
     // separators are `\` on every format, since libbsa is Windows-only (#54).
     CHECK(texture_entry->original_path == "Textures\\Generated\\Fo4Raw.dds");
@@ -291,10 +326,15 @@ TEST_CASE("BA2 Archive Opening classifies every fixed-header truncation as forma
             temporary_archive archive;
             archive.write(std::span<const std::byte>{complete.data(), truncated_size});
 
-            auto opened = open_synthetic_ba2(archive);
+            // Public archive_reader::open routes 0-3 byte files to BSA opening,
+            // so exercise the full 0..N truncation matrix directly through the
+            // Host File Observation seam.
+            auto opened = open_synthetic_ba2_observation(archive);
 
             REQUIRE_FALSE(opened.has_value());
             CHECK(opened.error().code == libbsa::error_code::format_error);
+            const scoped_handle exclusive_writer{archive.path(), GENERIC_WRITE | DELETE, 0U};
+            CHECK(exclusive_writer.valid());
         }
     }
 }
@@ -308,28 +348,32 @@ TEST_CASE("BA2 Archive Opening preserves fixed-header error categories",
         auto bytes = make_empty_ba2_header(ba2_fallout4_version, ba2_gnrl_magic);
         bytes[0] = std::byte{0U};
         archive.write(bytes);
-        auto opened = open_synthetic_ba2(archive);
+        // Public archive_reader::open routes non-BTDX bytes to BSA opening, so
+        // isolate BA2's own magic rejection on the Host File Observation seam.
+        auto opened = open_synthetic_ba2_observation(archive);
         REQUIRE_FALSE(opened.has_value());
         CHECK(opened.error().code == libbsa::error_code::unsupported);
+        const scoped_handle exclusive_writer{archive.path(), GENERIC_WRITE | DELETE, 0U};
+        CHECK(exclusive_writer.valid());
     }
 
     SECTION("unsupported versions are unsupported") {
         archive.write(make_empty_ba2_header(99U, ba2_gnrl_magic));
-        auto opened = open_synthetic_ba2(archive);
+        auto opened = libbsa::archive_reader::open(archive.path().string());
         REQUIRE_FALSE(opened.has_value());
         CHECK(opened.error().code == libbsa::error_code::unsupported);
     }
 
     SECTION("unsupported subtypes are unsupported") {
         archive.write(make_empty_ba2_header(ba2_fallout4_version, 0x2144'4142U));
-        auto opened = open_synthetic_ba2(archive);
+        auto opened = libbsa::archive_reader::open(archive.path().string());
         REQUIRE_FALSE(opened.has_value());
         CHECK(opened.error().code == libbsa::error_code::unsupported);
     }
 
     SECTION("unsupported Starfield compression methods are unsupported") {
         archive.write(make_empty_ba2_header(ba2_starfield_v3_version, ba2_gnrl_magic, 99U));
-        auto opened = open_synthetic_ba2(archive);
+        auto opened = libbsa::archive_reader::open(archive.path().string());
         REQUIRE_FALSE(opened.has_value());
         CHECK(opened.error().code == libbsa::error_code::unsupported);
     }
@@ -337,7 +381,7 @@ TEST_CASE("BA2 Archive Opening preserves fixed-header error categories",
     SECTION("excessive file counts are malformed") {
         archive.write(make_empty_ba2_header(ba2_fallout4_version, ba2_gnrl_magic,
                                             ba2_starfield_compression_deflate, 0U, 0U, 1'000'001U));
-        auto opened = open_synthetic_ba2(archive);
+        auto opened = libbsa::archive_reader::open(archive.path().string());
         REQUIRE_FALSE(opened.has_value());
         CHECK(opened.error().code == libbsa::error_code::format_error);
     }
@@ -346,7 +390,7 @@ TEST_CASE("BA2 Archive Opening preserves fixed-header error categories",
         archive.write(make_empty_ba2_header(ba2_fallout4_version, ba2_gnrl_magic,
                                             ba2_starfield_compression_deflate, 0U, 0U, 0U,
                                             ba2_common_header_size + 1U));
-        auto opened = open_synthetic_ba2(archive);
+        auto opened = libbsa::archive_reader::open(archive.path().string());
         REQUIRE_FALSE(opened.has_value());
         CHECK(opened.error().code == libbsa::error_code::format_error);
     }
@@ -354,7 +398,7 @@ TEST_CASE("BA2 Archive Opening preserves fixed-header error categories",
     SECTION("filename tables inside the fixed header are malformed") {
         archive.write(make_empty_ba2_header(ba2_fallout4_version, ba2_dx10_magic,
                                             ba2_starfield_compression_deflate, 0U, 0U, 0U, 0U));
-        auto opened = open_synthetic_ba2(archive);
+        auto opened = libbsa::archive_reader::open(archive.path().string());
         REQUIRE_FALSE(opened.has_value());
         CHECK(opened.error().code == libbsa::error_code::format_error);
     }
@@ -370,7 +414,7 @@ TEST_CASE("BA2 Archive Opening validates GNRL record and encoded-name bounds",
                                             ba2_starfield_compression_deflate, 0U, 0U, 1U,
                                             ba2_common_header_size));
 
-        auto opened = open_synthetic_ba2(archive);
+        auto opened = libbsa::archive_reader::open(archive.path().string());
 
         REQUIRE_FALSE(opened.has_value());
         CHECK(opened.error().code == libbsa::error_code::format_error);
@@ -386,7 +430,7 @@ TEST_CASE("BA2 Archive Opening validates GNRL record and encoded-name bounds",
         bytes.push_back(static_cast<std::byte>(static_cast<unsigned char>('b')));
         archive.write(bytes);
 
-        auto opened = open_synthetic_ba2(archive);
+        auto opened = libbsa::archive_reader::open(archive.path().string());
 
         REQUIRE_FALSE(opened.has_value());
         CHECK(opened.error().code == libbsa::error_code::format_error);
@@ -400,7 +444,7 @@ TEST_CASE("BA2 Archive Opening validates GNRL record and encoded-name bounds",
         append_u16_le(bytes, 0U);
         archive.write(bytes);
 
-        auto opened = open_synthetic_ba2(archive);
+        auto opened = libbsa::archive_reader::open(archive.path().string());
 
         REQUIRE_FALSE(opened.has_value());
         CHECK(opened.error().code == libbsa::error_code::format_error);
@@ -413,9 +457,7 @@ TEST_CASE("BA2 Archive Opening maps host open and incompatible sharing failures 
 
     SECTION("missing host file") {
         temporary_archive archive;
-        auto resolved = libbsa::detail::resolve_host_file_path(archive.path().string());
-        REQUIRE(resolved.has_value());
-        auto opened = open_ba2_archive(resolved.value());
+        auto opened = libbsa::archive_reader::open(archive.path().string());
         REQUIRE_FALSE(opened.has_value());
         CHECK(opened.error().code == libbsa::error_code::io_error);
     }
@@ -423,14 +465,24 @@ TEST_CASE("BA2 Archive Opening maps host open and incompatible sharing failures 
     SECTION("existing writer conflicts even when it permits read sharing") {
         temporary_archive archive;
         archive.write(make_empty_ba2_header(ba2_fallout4_version, ba2_gnrl_magic));
-        const auto writer =
-            ::CreateFileW(archive.path().c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
-                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        REQUIRE(writer != INVALID_HANDLE_VALUE);
+        const scoped_handle writer{archive.path(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ};
+        REQUIRE(writer.valid());
 
-        auto opened = open_synthetic_ba2(archive);
+        auto opened = libbsa::archive_reader::open(archive.path().string());
 
-        CHECK(::CloseHandle(writer) != FALSE);
+        REQUIRE_FALSE(opened.has_value());
+        CHECK(opened.error().code == libbsa::error_code::io_error);
+    }
+
+    SECTION("existing delete handle conflicts even when it permits permissive sharing") {
+        temporary_archive archive;
+        archive.write(make_empty_ba2_header(ba2_fallout4_version, ba2_gnrl_magic));
+        const scoped_handle deleter{archive.path(), DELETE,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE};
+        REQUIRE(deleter.valid());
+
+        auto opened = libbsa::archive_reader::open(archive.path().string());
+
         REQUIRE_FALSE(opened.has_value());
         CHECK(opened.error().code == libbsa::error_code::io_error);
     }
@@ -441,15 +493,16 @@ TEST_CASE("BA2 Archive Opening is compatible with an existing native reader",
     using namespace libbsa::formats::ba2;
     temporary_archive archive;
     archive.write(make_empty_ba2_header(ba2_fallout4_version, ba2_gnrl_magic));
-    const auto existing_reader =
-        ::CreateFileW(archive.path().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                      FILE_ATTRIBUTE_NORMAL, nullptr);
-    REQUIRE(existing_reader != INVALID_HANDLE_VALUE);
+    const scoped_handle existing_reader{archive.path(), GENERIC_READ, FILE_SHARE_READ};
+    REQUIRE(existing_reader.valid());
 
-    auto opened = open_synthetic_ba2(archive);
+    auto opened = libbsa::archive_reader::open(archive.path().string());
 
-    CHECK(::CloseHandle(existing_reader) != FALSE);
     REQUIRE(opened.has_value());
+    auto metadata = opened.value().metadata();
+    REQUIRE(metadata.has_value());
+    CHECK(metadata.value().type == libbsa::archive_type::ba2);
+    CHECK(metadata.value().variant == libbsa::archive_variant::fallout4);
 }
 
 TEST_CASE("BA2 Archive Opening permits concurrent metadata readers",
@@ -458,8 +511,7 @@ TEST_CASE("BA2 Archive Opening permits concurrent metadata readers",
     temporary_archive archive;
     archive.write(make_empty_ba2_header(ba2_starfield_v3_version, ba2_gnrl_magic,
                                         ba2_starfield_compression_lz4_block));
-    auto resolved = libbsa::detail::resolve_host_file_path(archive.path().string());
-    REQUIRE(resolved.has_value());
+    const auto path = archive.path().string();
 
     constexpr std::size_t reader_count = 8U;
     std::barrier start{static_cast<std::ptrdiff_t>(reader_count)};
@@ -468,7 +520,8 @@ TEST_CASE("BA2 Archive Opening permits concurrent metadata readers",
     for (std::size_t index = 0U; index < reader_count; ++index) {
         readers.push_back(std::async(std::launch::async, [&] {
             start.arrive_and_wait();
-            return open_ba2_archive(resolved.value()).has_value();
+            auto opened = libbsa::archive_reader::open(path);
+            return opened.has_value() && opened.value().metadata().has_value();
         }));
     }
 
@@ -483,38 +536,29 @@ TEST_CASE("BA2 Archive Opening releases its native session after materialization
     temporary_archive archive;
     archive.write(make_empty_ba2_header(ba2_fallout4_version, ba2_gnrl_magic));
 
-    auto opened = open_synthetic_ba2(archive);
-    REQUIRE(opened.has_value());
-
-    const auto writer = ::CreateFileW(archive.path().c_str(), GENERIC_READ | GENERIC_WRITE, 0U,
-                                      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    REQUIRE(writer != INVALID_HANDLE_VALUE);
-    CHECK(::CloseHandle(writer) != FALSE);
-
     auto public_reader = libbsa::archive_reader::open(archive.path().string());
     REQUIRE(public_reader.has_value());
-    const auto writer_while_reader_lives =
-        ::CreateFileW(archive.path().c_str(), GENERIC_READ | GENERIC_WRITE, 0U, nullptr,
-                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    REQUIRE(writer_while_reader_lives != INVALID_HANDLE_VALUE);
-    CHECK(::CloseHandle(writer_while_reader_lives) != FALSE);
+
+    const scoped_handle writer_while_reader_lives{archive.path(),
+                                                  GENERIC_READ | GENERIC_WRITE | DELETE, 0U};
+    REQUIRE(writer_while_reader_lives.valid());
+    auto metadata = public_reader.value().metadata();
+    REQUIRE(metadata.has_value());
+    CHECK(metadata.value().type == libbsa::archive_type::ba2);
+    auto entries = public_reader.value().entries();
+    REQUIRE(entries.has_value());
+    CHECK(entries.value().empty());
 }
 
 TEST_CASE("BA2 Archive Opening consumes an existing Host File Observation and releases it",
           "[unit][ba2_archive_opening][windows_sharing]") {
     using namespace libbsa::formats::ba2;
-    constexpr libbsa::detail::host_file_context test_context{
-        "test failed to open BA2 observation", "test failed to inspect BA2 observation",
-        "test failed while reading BA2 observation", "test BA2 observation changed",
-        "test BA2 observation"};
 
     SECTION("valid observation opens archive and closes handle before returning") {
         temporary_archive archive;
         archive.write(make_empty_ba2_header(ba2_fallout4_version, ba2_gnrl_magic));
-        auto resolved = libbsa::detail::resolve_host_file_path(archive.path().string());
-        REQUIRE(resolved.has_value());
-        auto observation =
-            libbsa::detail::host_file_observation::open(resolved.value(), test_context);
+        auto observation = libbsa::detail::host_file_observation::open_native(
+            archive.path(), ba2_test_observation_context);
         REQUIRE(observation.has_value());
 
         auto opened = open_ba2_archive(std::move(observation).value());
@@ -522,19 +566,15 @@ TEST_CASE("BA2 Archive Opening consumes an existing Host File Observation and re
         REQUIRE(opened.has_value());
         CHECK(opened.value().subtype == ba2_subtype::gnrl);
         CHECK(opened.value().metadata.variant == libbsa::archive_variant::fallout4);
-        const auto writer = ::CreateFileW(archive.path().c_str(), GENERIC_READ | GENERIC_WRITE, 0U,
-                                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        REQUIRE(writer != INVALID_HANDLE_VALUE);
-        CHECK(::CloseHandle(writer) != FALSE);
+        const scoped_handle writer{archive.path(), GENERIC_READ | GENERIC_WRITE | DELETE, 0U};
+        REQUIRE(writer.valid());
     }
 
     SECTION("moved-from observation fails with invalid_argument") {
         temporary_archive archive;
         archive.write(make_empty_ba2_header(ba2_fallout4_version, ba2_gnrl_magic));
-        auto resolved = libbsa::detail::resolve_host_file_path(archive.path().string());
-        REQUIRE(resolved.has_value());
-        auto observation =
-            libbsa::detail::host_file_observation::open(resolved.value(), test_context);
+        auto observation = libbsa::detail::host_file_observation::open_native(
+            archive.path(), ba2_test_observation_context);
         REQUIRE(observation.has_value());
         auto moved_out = std::move(observation).value();
         (void)moved_out;
