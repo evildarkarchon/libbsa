@@ -16,7 +16,6 @@
 #include <detail/writer_publish.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -52,8 +51,7 @@ using formats::ba2::resolve_ba2_record_path;
 using formats::ba2::serialize_ba2_archive;
 
 struct staged_entry {
-    std::string archive_path_original;
-    std::string archive_path_canonical;
+    ba2_record_path path;
     std::string host_path;
     std::vector<std::byte> memory_bytes;
     bool from_memory{false};
@@ -62,27 +60,16 @@ struct staged_entry {
 
 struct prepared_entry {
     /// Creates one finalized GNRL record whose Stored Payload is ready for layout.
-    prepared_entry(std::string archive_path_original_value,
-                   std::string archive_path_canonical_value,
-                   std::array<std::byte, 4> extension_value, std::uint32_t name_hash_value,
-                   std::uint32_t directory_hash_value, std::uint32_t record_flags_value,
+    prepared_entry(ba2_record_identity identity_value, std::uint32_t record_flags_value,
                    std::uint32_t packed_size_value, std::uint32_t raw_size_value,
                    detail::stored_payload payload_value) noexcept
-        : archive_path_original{std::move(archive_path_original_value)},
-          archive_path_canonical{std::move(archive_path_canonical_value)},
-          extension{extension_value},
-          name_hash{name_hash_value},
-          directory_hash{directory_hash_value},
+        : identity{std::move(identity_value)},
           record_flags{record_flags_value},
           packed_size{packed_size_value},
           raw_size{raw_size_value},
           payload{std::move(payload_value)} {}
 
-    std::string archive_path_original;
-    std::string archive_path_canonical;
-    std::array<std::byte, 4> extension{};
-    std::uint32_t name_hash{};
-    std::uint32_t directory_hash{};
+    ba2_record_identity identity;
     std::uint32_t record_flags{};
     std::uint32_t packed_size{};
     std::uint32_t raw_size{};
@@ -101,12 +88,6 @@ constexpr detail::host_file_context gnrl_source_context{
     "BA2 GNRL writer failed to inspect disk source size",
     "BA2 GNRL writer failed while reading disk source",
     "BA2 GNRL disk source changed during preparation", "BA2 GNRL disk source"};
-
-/// Resolves BA2 GNRL disk sources once so writer preparation matches the shared
-/// host-file boundary policy.
-result<detail::host_file_path> resolve_source_path(std::string_view host_path) {
-    return detail::resolve_host_file_path(host_path);
-}
 
 bool archive_default_compressed(archive_compression_policy policy) noexcept {
     switch (policy) {
@@ -142,8 +123,7 @@ result<staged_entry> make_staged_entry(std::string_view archive_path,
     }
 
     staged_entry entry;
-    entry.archive_path_original = std::move(path.value().stored_path);
-    entry.archive_path_canonical = std::move(path.value().canonical_path);
+    entry.path = std::move(path).value();
     entry.options = options;
     return entry;
 }
@@ -164,15 +144,13 @@ result<std::vector<ba2_record_identity>> validate_entries(std::span<const staged
     std::vector<ba2_record_identity> identities;
     identities.reserve(entries.size());
     for (const auto& entry : entries) {
-        if (!canonical_paths.insert(entry.archive_path_canonical).second) {
+        if (!canonical_paths.insert(entry.path.canonical_path).second) {
             return error{error_code::format_error,
                          "BA2 GNRL writer has duplicate canonical archive paths"};
         }
 
-        auto identity = make_ba2_record_identity(
-            ba2_subtype::gnrl,
-            ba2_record_path{entry.archive_path_original, entry.archive_path_canonical},
-            ba2_record_identity_source::writer_entry);
+        auto identity = make_ba2_record_identity(ba2_subtype::gnrl, entry.path,
+                                                 ba2_record_identity_source::writer_entry);
         if (!identity) {
             return identity.error();
         }
@@ -195,7 +173,7 @@ result<prepared_entry> prepare_entry(const ba2_profile& profile,
     std::uint64_t source_size = entry.from_memory ? entry.memory_bytes.size() : 0U;
     std::optional<detail::host_file_observation> disk_source;
     if (!entry.from_memory) {
-        auto source_path = resolve_source_path(entry.host_path);
+        auto source_path = detail::resolve_host_file_path(entry.host_path);
         if (!source_path) {
             return source_path.error();
         }
@@ -262,15 +240,9 @@ result<prepared_entry> prepare_entry(const ba2_profile& profile,
         stored_payload = detail::stored_payload::from_owned_bytes(std::move(final_bytes));
     }
 
-    return prepared_entry{identity.stored_path,
-                          identity.canonical_path,
-                          identity.extension,
-                          identity.name_hash,
-                          identity.directory_hash,
+    return prepared_entry{identity,
                           entry.options.record_flags.value_or(ba2_gnrl_record_flags_default),
-                          packed_size,
-                          raw_size.value(),
-                          std::move(stored_payload)};
+                          packed_size, raw_size.value(), std::move(stored_payload)};
 }
 
 /// Prepares BA2 GNRL entries into owned Stored Payloads and sorts them deterministically.
@@ -307,7 +279,7 @@ result<std::vector<prepared_entry>> prepare_entries(
     // Records and final filename-table entries stay paired by this order.
     std::sort(prepared.begin(), prepared.end(),
               [](const prepared_entry& lhs, const prepared_entry& rhs) {
-                  return lhs.archive_path_canonical < rhs.archive_path_canonical;
+                  return lhs.identity.canonical_path < rhs.identity.canonical_path;
               });
     return prepared;
 }
@@ -351,16 +323,15 @@ result<ba2_gnrl_placement_plan> plan_placements(std::vector<prepared_entry> entr
         // GNRL record widths are fixed: even though Stored Payload size is
         // represented as uint64_t internally, every physical span must fit the
         // serialized UInt32 packed/raw size contract.
-        if (payload.size() > std::numeric_limits<std::uint32_t>::max()) {
-            return error{error_code::format_error,
-                         "BA2 GNRL stored payload size exceeds UInt32 range"};
+        auto stored_size = checked_u32(payload.size(), "BA2 GNRL stored payload size");
+        if (!stored_size) {
+            return stored_size.error();
         }
-        const auto stored_size = static_cast<std::uint32_t>(payload.size());
 
         // A disabled placer never reads the narrowing key, so keep owned
         // payload fingerprinting lazy on the default dedupe-off path.
         const detail::payload_narrowing_key key{
-            stored_size, deduplicate_payloads ? payload.fingerprint() : std::uint64_t{0}};
+            stored_size.value(), deduplicate_payloads ? payload.fingerprint() : std::uint64_t{0}};
         auto placed =
             placer.place(key, detail::payload_placement_subject::of_payload(std::move(payload)));
         if (!placed) {
@@ -373,10 +344,10 @@ result<ba2_gnrl_placement_plan> plan_placements(std::vector<prepared_entry> entr
         // first occurrence the dedupe representative and physical-order
         // authority.
         plan.records.push_back(ba2_gnrl_placed_record{
-            std::move(entry.archive_path_original),
-            entry.extension,
-            entry.name_hash,
-            entry.directory_hash,
+            std::move(entry.identity.stored_path),
+            entry.identity.extension,
+            entry.identity.name_hash,
+            entry.identity.directory_hash,
             entry.record_flags,
             entry.packed_size,
             entry.raw_size,
