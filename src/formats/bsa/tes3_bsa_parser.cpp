@@ -347,8 +347,8 @@ result<std::vector<entry_metadata>> materialize_entries(std::size_t archive_size
 }
 
 /// Parses the observed TES3 metadata table with the opening's authoritative size.
-result<opened_bsa_archive> parse_tes3_bsa_archive_impl(std::span<const std::byte> table_bytes,
-                                                       std::size_t archive_size) {
+result<materialized_tes3_archive> parse_tes3_bsa_archive_impl(
+    std::span<const std::byte> table_bytes, std::size_t archive_size) {
     if (table_bytes.size() < fixed_header_size) {
         return error{error_code::format_error, "TES3 BSA header is truncated"};
     }
@@ -401,7 +401,7 @@ result<opened_bsa_archive> parse_tes3_bsa_archive_impl(std::span<const std::byte
         return entries.error();
     }
 
-    return opened_bsa_archive{
+    return materialized_tes3_archive{
         archive_metadata{archive_type::bsa, archive_variant::tes3, header.value().version, 0U,
                          header.value().file_count, entry_compression::none},
         std::move(entries.value())};
@@ -409,7 +409,7 @@ result<opened_bsa_archive> parse_tes3_bsa_archive_impl(std::span<const std::byte
 
 }  // namespace
 
-result<opened_bsa_archive> materialize_tes3_bsa_archive(
+result<materialized_tes3_archive> materialize_tes3_bsa_archive(
     const detail::host_file_observation& observation) {
     const auto archive_size = observation.size();
     if (archive_size > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max())) {

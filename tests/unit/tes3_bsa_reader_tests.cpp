@@ -2,23 +2,23 @@
 
 #include <libbsa/libbsa.hpp>
 
-#include <detail/host_file_path.hpp>
-
-#include "formats/bsa/tes3_bsa_reader.hpp"
-
 #include <detail/bethesda_hash.hpp>
 #include <detail/parser_primitives.hpp>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <numeric>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -292,6 +292,35 @@ class recording_sink final : public libbsa::payload_sink {
     std::vector<std::size_t> write_sizes;
 };
 
+/// Owns one temporary TES3 archive inside the test process's private temp root.
+class scoped_temp_archive final {
+   public:
+    explicit scoped_temp_archive(std::string_view stem) {
+        static std::atomic_uint64_t sequence{0U};
+        path_ = std::filesystem::temp_directory_path() /
+                (std::string{stem} + "-" +
+                 std::to_string(sequence.fetch_add(1U, std::memory_order_relaxed)) + ".bsa");
+    }
+
+    ~scoped_temp_archive() {
+        std::error_code ignored;
+        std::filesystem::remove(path_, ignored);
+    }
+
+    scoped_temp_archive(const scoped_temp_archive&) = delete;
+    scoped_temp_archive& operator=(const scoped_temp_archive&) = delete;
+
+    [[nodiscard]] const std::filesystem::path& path() const noexcept { return path_; }
+
+    [[nodiscard]] std::string utf8_path() const {
+        const auto utf8 = path_.u8string();
+        return {reinterpret_cast<const char*>(utf8.data()), utf8.size()};
+    }
+
+   private:
+    std::filesystem::path path_;
+};
+
 }  // namespace
 
 TEST_CASE("tes3_bsa_opening recognizes the Morrowind archive version",
@@ -450,84 +479,53 @@ TEST_CASE(
     }
 }
 
-TEST_CASE("tes3_bsa_extract helper is raw-only and enforces sink writes",
+TEST_CASE("tes3_bsa_extract streams raw payloads in bounded chunks and rejects partial sink writes",
           "[unit][tes3_bsa_extract]") {
     const std::array payload{std::byte{'r'}, std::byte{'a'}, std::byte{'w'}};
-    const libbsa::entry_metadata raw_entry{"raw/path.txt",
-                                           "Raw/Path.txt",
-                                           3U,
-                                           3U,
-                                           0U,
-                                           0U,
-                                           libbsa::entry_compression::none,
-                                           0U,
-                                           false,
-                                           0U};
-    const auto host_path =
-        std::filesystem::temp_directory_path() / "libbsa_tes3_raw_payload_source.bsa";
-    write_binary_file(host_path, std::vector<std::byte>{payload.begin(), payload.end()});
+    constexpr std::size_t expected_chunk_ceiling = 64U * 1024U;
+    std::vector<std::byte> large_payload(expected_chunk_ceiling + 17U, std::byte{'x'});
+
+    scoped_temp_archive archive{"libbsa_tes3_extract_streaming"};
+    libbsa::tes3_bsa_writer writer;
+    REQUIRE(writer.add_bytes("Raw/Path.txt", payload).has_value());
+    REQUIRE(writer.add_bytes("Large/Path.bin", large_payload).has_value());
+    REQUIRE(writer.add_bytes("Empty/Zero.txt", {}).has_value());
+    REQUIRE(writer.write_to(archive.utf8_path()).has_value());
+
+    auto opened = libbsa::archive_reader::open(archive.utf8_path());
+    REQUIRE(opened.has_value());
+
     collecting_sink sink;
-
-    auto resolved_host_path = libbsa::detail::resolve_host_file_path(host_path.string());
-    REQUIRE(resolved_host_path.has_value());
-
-    auto extracted =
-        libbsa::formats::bsa::extract_tes3_bsa_payload(resolved_host_path.value(), raw_entry, sink);
-
+    auto extracted = opened.value().extract("raw/path.txt", sink);
     REQUIRE(extracted.has_value());
     REQUIRE(sink.bytes() == std::vector<std::byte>{payload.begin(), payload.end()});
 
     partial_sink partial;
-    auto partial_result = libbsa::formats::bsa::extract_tes3_bsa_payload(resolved_host_path.value(),
-                                                                         raw_entry, partial);
+    auto partial_result = opened.value().extract("raw/path.txt", partial);
     REQUIRE_FALSE(partial_result.has_value());
     REQUIRE(partial_result.error().code == libbsa::error_code::io_error);
 
-    constexpr std::size_t expected_chunk_ceiling = 64U * 1024U;
-    std::vector<std::byte> large_payload(expected_chunk_ceiling + 17U, std::byte{'x'});
-    const auto large_host_path =
-        std::filesystem::temp_directory_path() / "libbsa_tes3_large_payload_source.bsa";
-    write_binary_file(large_host_path, large_payload);
-    const libbsa::entry_metadata large_entry{"large/path.bin",
-                                             "Large/Path.bin",
-                                             large_payload.size(),
-                                             large_payload.size(),
-                                             0U,
-                                             0U,
-                                             libbsa::entry_compression::none,
-                                             0U,
-                                             false,
-                                             0U};
     recording_sink recording;
-
-    auto resolved_large_host_path =
-        libbsa::detail::resolve_host_file_path(large_host_path.string());
-    REQUIRE(resolved_large_host_path.has_value());
-
-    auto large_result = libbsa::formats::bsa::extract_tes3_bsa_payload(
-        resolved_large_host_path.value(), large_entry, recording);
-
+    auto large_result = opened.value().extract("large/path.bin", recording);
     REQUIRE(large_result.has_value());
     REQUIRE(recording.write_sizes.size() > 1U);
     REQUIRE(std::all_of(recording.write_sizes.begin(), recording.write_sizes.end(),
                         [](std::size_t size) { return size <= expected_chunk_ceiling; }));
+    REQUIRE(std::accumulate(recording.write_sizes.begin(), recording.write_sizes.end(),
+                            std::size_t{0U}) == large_payload.size());
 
-    const libbsa::entry_metadata compressed_entry{"raw/path.txt",
-                                                  "Raw/Path.txt",
-                                                  3U,
-                                                  3U,
-                                                  0U,
-                                                  0U,
-                                                  libbsa::entry_compression::deflate,
-                                                  0U,
-                                                  false,
-                                                  0U};
-    collecting_sink compressed_sink;
-    auto compressed_result = libbsa::formats::bsa::extract_tes3_bsa_payload(
-        resolved_host_path.value(), compressed_entry, compressed_sink);
-    REQUIRE_FALSE(compressed_result.has_value());
-    REQUIRE(compressed_result.error().code == libbsa::error_code::format_error);
-    REQUIRE(compressed_sink.bytes().empty());
+    // Zero-length TES3 entries short-circuit without reopening the host file,
+    // while non-empty entries reopen on demand and fail if the host file is gone.
+    REQUIRE(std::filesystem::remove(archive.path()));
+    collecting_sink empty_sink;
+    auto empty_result = opened.value().extract("empty/zero.txt", empty_sink);
+    REQUIRE(empty_result.has_value());
+    REQUIRE(empty_sink.bytes().empty());
+
+    collecting_sink missing_host_sink;
+    auto missing_host_result = opened.value().extract("raw/path.txt", missing_host_sink);
+    REQUIRE_FALSE(missing_host_result.has_value());
+    REQUIRE(missing_host_result.error().code == libbsa::error_code::io_error);
 }
 
 TEST_CASE(

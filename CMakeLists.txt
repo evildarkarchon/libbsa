@@ -153,13 +153,11 @@ set(libbsa_library_sources
   src/formats/ba2/ba2_dx10_writer.cpp
   src/formats/ba2/ba2_gnrl_reader.cpp
   src/formats/ba2/ba2_gnrl_writer.cpp
-  src/formats/bsa/bsa_archive_opening.cpp
+  src/formats/bsa/bsa_reader.cpp
   src/formats/bsa/tes3_bsa_parser.cpp
-  src/formats/bsa/tes3_bsa_reader.cpp
   src/formats/bsa/tes3_bsa_writer.cpp
   src/formats/bsa/tes4_bsa_profile.cpp
   src/formats/bsa/tes4_bsa_parser.cpp
-  src/formats/bsa/tes4_bsa_reader.cpp
   src/formats/bsa/tes4_bsa_writer.cpp
   src/texture/dds_layout.cpp
   src/texture/directxtex_analyzer.cpp

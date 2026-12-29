@@ -1,6 +1,6 @@
 #include <libbsa/libbsa.hpp>
 
-#include "formats/bsa/bsa_archive_opening.hpp"
+#include "formats/bsa/bsa_reader.hpp"
 #include "formats/bsa/tes4_bsa_parser.hpp"
 #include "formats/bsa/tes4_bsa_profile.hpp"
 #include "support/scoped_native_file_handle.hpp"
@@ -245,6 +245,9 @@ TEST_CASE(
         auto opened = libbsa::formats::bsa::open_bsa_archive(std::move(observation).value());
         REQUIRE(opened.has_value());
         CHECK_FALSE(opened.value().entries.empty());
+        const libbsa::formats::bsa::opened_bsa_archive::payload_extractor extractor =
+            opened.value().extract;
+        CHECK(extractor != nullptr);
 
         const libbsa::tests::scoped_native_file_handle exclusive_writer{archive.path(),
                                                                         GENERIC_WRITE | DELETE, 0U};
