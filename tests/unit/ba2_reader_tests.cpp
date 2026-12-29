@@ -1,7 +1,7 @@
 #include <libbsa/libbsa.hpp>
 
-#include "formats/ba2/ba2_archive_opening.hpp"
 #include "formats/ba2/ba2_constants.hpp"
+#include "formats/ba2/ba2_reader.hpp"
 #include "support/scoped_native_file_handle.hpp"
 
 #include <detail/host_file.hpp>
@@ -166,7 +166,6 @@ struct supported_profile_case {
     std::string_view name;
     std::uint32_t version;
     std::uint32_t subtype_magic;
-    libbsa::formats::ba2::ba2_subtype subtype;
     libbsa::archive_variant variant;
     std::uint32_t compression_method;
     libbsa::entry_compression default_compression;
@@ -178,47 +177,45 @@ struct supported_profile_case {
 
 }  // namespace
 
-TEST_CASE("BA2 Archive Opening returns normalized supported profile metadata and subtype",
+TEST_CASE("BA2 Archive Opening returns normalized supported profile metadata and bound extractor",
           "[unit][ba2_archive_opening][fixed_header]") {
     using namespace libbsa::formats::ba2;
     constexpr auto profiles = std::to_array<supported_profile_case>({
-        {"Fallout 4 GNRL", ba2_fallout4_version, ba2_gnrl_magic, ba2_subtype::gnrl,
-         libbsa::archive_variant::fallout4, ba2_starfield_compression_deflate,
-         libbsa::entry_compression::deflate, false, false},
-        {"Fallout 4 DX10", ba2_fallout4_version, ba2_dx10_magic, ba2_subtype::dx10,
-         libbsa::archive_variant::fallout4, ba2_starfield_compression_deflate,
-         libbsa::entry_compression::deflate, false, false},
+        {"Fallout 4 GNRL", ba2_fallout4_version, ba2_gnrl_magic, libbsa::archive_variant::fallout4,
+         ba2_starfield_compression_deflate, libbsa::entry_compression::deflate, false, false},
+        {"Fallout 4 DX10", ba2_fallout4_version, ba2_dx10_magic, libbsa::archive_variant::fallout4,
+         ba2_starfield_compression_deflate, libbsa::entry_compression::deflate, false, false},
         // Fallout 4 next-gen v7/v8 are the versions retail Fallout 4 actually
         // ships; they must resolve to the Fallout 4 variant and the 24-byte
         // header despite sorting above the Starfield versions.
         {"Fallout 4 next-gen v7 GNRL", ba2_fallout4_ng_v7_version, ba2_gnrl_magic,
-         ba2_subtype::gnrl, libbsa::archive_variant::fallout4, ba2_starfield_compression_deflate,
+         libbsa::archive_variant::fallout4, ba2_starfield_compression_deflate,
          libbsa::entry_compression::deflate, false, false},
         {"Fallout 4 next-gen v7 DX10", ba2_fallout4_ng_v7_version, ba2_dx10_magic,
-         ba2_subtype::dx10, libbsa::archive_variant::fallout4, ba2_starfield_compression_deflate,
+         libbsa::archive_variant::fallout4, ba2_starfield_compression_deflate,
          libbsa::entry_compression::deflate, false, false},
         {"Fallout 4 next-gen v8 GNRL", ba2_fallout4_ng_v8_version, ba2_gnrl_magic,
-         ba2_subtype::gnrl, libbsa::archive_variant::fallout4, ba2_starfield_compression_deflate,
+         libbsa::archive_variant::fallout4, ba2_starfield_compression_deflate,
          libbsa::entry_compression::deflate, false, false},
         {"Fallout 4 next-gen v8 DX10", ba2_fallout4_ng_v8_version, ba2_dx10_magic,
-         ba2_subtype::dx10, libbsa::archive_variant::fallout4, ba2_starfield_compression_deflate,
+         libbsa::archive_variant::fallout4, ba2_starfield_compression_deflate,
          libbsa::entry_compression::deflate, false, false},
-        {"Starfield v2 GNRL", ba2_starfield_v2_version, ba2_gnrl_magic, ba2_subtype::gnrl,
+        {"Starfield v2 GNRL", ba2_starfield_v2_version, ba2_gnrl_magic,
          libbsa::archive_variant::starfield, ba2_starfield_compression_deflate,
          libbsa::entry_compression::deflate, true, false},
-        {"Starfield v2 DX10", ba2_starfield_v2_version, ba2_dx10_magic, ba2_subtype::dx10,
+        {"Starfield v2 DX10", ba2_starfield_v2_version, ba2_dx10_magic,
          libbsa::archive_variant::starfield, ba2_starfield_compression_deflate,
          libbsa::entry_compression::deflate, true, false},
-        {"Starfield v3 GNRL deflate", ba2_starfield_v3_version, ba2_gnrl_magic, ba2_subtype::gnrl,
+        {"Starfield v3 GNRL deflate", ba2_starfield_v3_version, ba2_gnrl_magic,
          libbsa::archive_variant::starfield, ba2_starfield_compression_deflate,
          libbsa::entry_compression::deflate, true, true},
-        {"Starfield v3 GNRL LZ4", ba2_starfield_v3_version, ba2_gnrl_magic, ba2_subtype::gnrl,
+        {"Starfield v3 GNRL LZ4", ba2_starfield_v3_version, ba2_gnrl_magic,
          libbsa::archive_variant::starfield, ba2_starfield_compression_lz4_block,
          libbsa::entry_compression::lz4_block, true, true},
-        {"Starfield v3 DX10 deflate", ba2_starfield_v3_version, ba2_dx10_magic, ba2_subtype::dx10,
+        {"Starfield v3 DX10 deflate", ba2_starfield_v3_version, ba2_dx10_magic,
          libbsa::archive_variant::starfield, ba2_starfield_compression_deflate,
          libbsa::entry_compression::deflate, true, true},
-        {"Starfield v3 DX10 LZ4", ba2_starfield_v3_version, ba2_dx10_magic, ba2_subtype::dx10,
+        {"Starfield v3 DX10 LZ4", ba2_starfield_v3_version, ba2_dx10_magic,
          libbsa::archive_variant::starfield, ba2_starfield_compression_lz4_block,
          libbsa::entry_compression::lz4_block, true, true},
     });
@@ -232,7 +229,7 @@ TEST_CASE("BA2 Archive Opening returns normalized supported profile metadata and
         auto opened = open_synthetic_ba2_observation(archive);
 
         REQUIRE(opened.has_value());
-        CHECK(opened.value().subtype == profile.subtype);
+        CHECK(opened.value().extract != nullptr);
         CHECK(opened.value().entries.empty());
         CHECK(opened.value().metadata.type == libbsa::archive_type::ba2);
         CHECK(opened.value().metadata.variant == profile.variant);
@@ -545,7 +542,7 @@ TEST_CASE("BA2 Archive Opening consumes an existing Host File Observation and re
         auto opened = open_ba2_archive(std::move(observation).value());
 
         REQUIRE(opened.has_value());
-        CHECK(opened.value().subtype == ba2_subtype::gnrl);
+        CHECK(opened.value().extract != nullptr);
         CHECK(opened.value().metadata.variant == libbsa::archive_variant::fallout4);
         const libbsa::tests::scoped_native_file_handle writer{
             archive.path(), GENERIC_READ | GENERIC_WRITE | DELETE, 0U};

@@ -1,8 +1,6 @@
 #include <libbsa/archive.hpp>
 
-#include "formats/ba2/ba2_archive_opening.hpp"
-#include "formats/ba2/ba2_dx10_reader.hpp"
-#include "formats/ba2/ba2_gnrl_reader.hpp"
+#include "formats/ba2/ba2_reader.hpp"
 #include "formats/bsa/bsa_archive_opening.hpp"
 #include "formats/bsa/tes3_bsa_reader.hpp"
 #include "formats/bsa/tes4_bsa_reader.hpp"
@@ -161,11 +159,9 @@ result<archive_reader> archive_reader::open(std::string_view host_path) {
         if (!ba2_archive) {
             return ba2_archive.error();
         }
-        const auto extract = ba2_archive.value().subtype == formats::ba2::ba2_subtype::dx10
-                                 ? formats::ba2::extract_ba2_dx10_payload
-                                 : formats::ba2::extract_ba2_gnrl_payload;
         return make_opened_reader(ba2_archive.value().metadata,
-                                  std::move(ba2_archive.value().entries), extract);
+                                  std::move(ba2_archive.value().entries),
+                                  ba2_archive.value().extract);
     }
 
     // Transfer this single Host File Observation into BSA Archive Opening so
