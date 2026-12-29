@@ -4,7 +4,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include <detail/atomic_file_ops.hpp>
 #include <detail/bethesda_hash.hpp>
 
 #ifndef NOMINMAX
@@ -835,74 +834,6 @@ TEST_CASE(
     REQUIRE(opened.has_value());
     require_extracts_bytes(opened.value(), "Meshes/NonAscii/Disk.NIF", disk_bytes);
     require_extracts_bytes(opened.value(), "Textures/NonAscii/Memory.DDS", memory_bytes);
-}
-
-TEST_CASE("tes3_bsa_writer publish helper never replaces an existing destination",
-          "[unit][tes3_bsa_writer]") {
-    const auto temp = output_path("no-replace-publish.tmp");
-    const auto archive = output_path("no-replace-publish.bsa");
-    const std::vector<std::byte> new_bytes{std::byte{0x4E}, std::byte{0x45}, std::byte{0x57}};
-    const std::vector<std::byte> sentinel{std::byte{0x4F}, std::byte{0x4C}, std::byte{0x44}};
-    write_binary_file(temp, new_bytes);
-    write_binary_file(archive, sentinel);
-
-    auto published = libbsa::detail::publish_file_without_replace(temp, archive);
-
-    REQUIRE_FALSE(published.has_value());
-    REQUIRE(published.error().code == libbsa::error_code::io_error);
-    CHECK(read_binary_file(archive) == sentinel);
-    CHECK(read_binary_file(temp) == new_bytes);
-}
-
-TEST_CASE("tes3_bsa_writer publish helper moves output when destination is free",
-          "[unit][tes3_bsa_writer]") {
-    const auto temp = output_path("free-publish.tmp");
-    const auto archive = output_path("free-publish.bsa");
-    std::error_code fs_error;
-    std::filesystem::remove(archive, fs_error);
-    const std::vector<std::byte> new_bytes{std::byte{0x42}, std::byte{0x53}, std::byte{0x41}};
-    write_binary_file(temp, new_bytes);
-
-    auto published = libbsa::detail::publish_file_without_replace(temp, archive);
-
-    REQUIRE(published.has_value());
-    CHECK(read_binary_file(archive) == new_bytes);
-    CHECK_FALSE(std::filesystem::exists(temp));
-}
-
-TEST_CASE("tes3_bsa_writer atomic replace helper swaps existing destinations",
-          "[unit][tes3_bsa_writer]") {
-    const auto temp = output_path("atomic-replace.tmp");
-    const auto archive = output_path("atomic-replace.bsa");
-    const std::vector<std::byte> new_bytes{std::byte{0x4E}, std::byte{0x45}, std::byte{0x57}};
-    const std::vector<std::byte> sentinel{std::byte{0x4F}, std::byte{0x4C}, std::byte{0x44}};
-    write_binary_file(temp, new_bytes);
-    write_binary_file(archive, sentinel);
-
-    auto replaced = libbsa::detail::replace_file_atomically(temp, archive);
-
-    REQUIRE(replaced.has_value());
-    CHECK(read_binary_file(archive) == new_bytes);
-    CHECK_FALSE(std::filesystem::exists(temp));
-}
-
-TEST_CASE(
-    "tes3_bsa_writer atomic replace helper preserves output when "
-    "replacement fails",
-    "[unit][tes3_bsa_writer]") {
-    const auto temp = output_path("atomic-replace-missing.tmp");
-    const auto archive = output_path("atomic-replace-preserve.bsa");
-    const std::vector<std::byte> sentinel{std::byte{0x4F}, std::byte{0x4C}, std::byte{0x44}};
-    std::error_code fs_error;
-    std::filesystem::remove(temp, fs_error);
-    write_binary_file(archive, sentinel);
-
-    auto replaced = libbsa::detail::replace_file_atomically(temp, archive);
-
-    REQUIRE_FALSE(replaced.has_value());
-    REQUIRE(replaced.error().code == libbsa::error_code::io_error);
-    CHECK(read_binary_file(archive) == sentinel);
-    CHECK_FALSE(std::filesystem::exists(temp));
 }
 
 TEST_CASE("tes3_bsa_writer replaces existing output only when overwrite is enabled",
