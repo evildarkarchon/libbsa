@@ -143,19 +143,14 @@ set(libbsa_library_sources
   src/detail/writer_publish.cpp
   src/detail/host_file.cpp
   src/detail/host_file_path.cpp
-  src/formats/ba2/ba2_archive_header.cpp
   src/formats/ba2/ba2_archive_opening.cpp
   src/formats/ba2/ba2_archive_serialization.cpp
-  src/formats/ba2/ba2_metadata_materialization.cpp
   src/formats/ba2/ba2_profile.cpp
   src/formats/ba2/ba2_record_identity.cpp
-  src/formats/ba2/ba2_dx10_records.cpp
-  src/formats/ba2/ba2_dx10_parser.cpp
   src/formats/ba2/ba2_dx10_reader.cpp
   src/formats/ba2/ba2_dx10_prepare.cpp
   src/formats/ba2/ba2_dx10_layout.cpp
   src/formats/ba2/ba2_dx10_writer.cpp
-  src/formats/ba2/ba2_gnrl_parser.cpp
   src/formats/ba2/ba2_gnrl_reader.cpp
   src/formats/ba2/ba2_gnrl_prepare.cpp
   src/formats/ba2/ba2_gnrl_layout.cpp
