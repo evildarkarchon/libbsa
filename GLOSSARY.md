@@ -85,12 +85,12 @@ The subtype-specific lookup facts that bind a BA2 archive path to its stored rec
 _Avoid_: BA2 record key pieces, path helper fields, hash tuple
 
 **BA2 DX10 Preparation**:
-The write-path stage upstream of **BA2 DX10 Placement Plan**: add-time DDS analysis, **BA2 Profile** format validation, and subresource snapshotting (each source read through one **Host File Observation**), followed at write time by entry validation, mip-chunk planning, and chunk compression into **Stored Payload**s ordered by canonical path. Placement, sharing, and **BA2 Archive Serialization** are not part of it.
-_Avoid_: DX10 snapshot builder, DX10 chunk assembler, DX10 preparer seam
+The write-path work that turns DDS sources into canonically ordered **Stored Payload** chunks ahead of a **BA2 Placement Plan**: add-time DDS analysis, **BA2 Profile** format validation, and subresource snapshotting (each read through one **Host File Observation**), followed at write time by entry validation, mip-chunk planning, and chunk compression with raw bytes released once compressed. Placement, sharing, and **BA2 Archive Serialization** are not part of it.
+_Avoid_: DX10 snapshot builder, DX10 chunk assembler, DX10 preparer seam, DX10 preparation stage
 
-**BA2 DX10 Placement Plan**:
-The resolved physical layout of a BA2 DX10 archive: its ordered record and chunk geometry, references from chunks to Stored Payloads, unique Stored Payloads in physical emission order, and filename-table location. It is authoritative for placement and sharing, not for DDS interpretation, compression, or Stored Payload creation.
-_Avoid_: DX10 layout result, assigned chunks, payload ownership flags
+**BA2 Placement Plan**:
+The resolved physical layout of a BA2 archive handed to **BA2 Archive Serialization**: ordered subtype records (including texture chunk geometry for DX10), references to **Stored Payload**s, unique **Stored Payload**s in physical emission order, and the filename-table location. It is authoritative for placement and sharing, not for payload creation, DDS interpretation, or compression.
+_Avoid_: BA2 layout result, DX10 layout result, assigned chunks, payload ownership flags
 
 ## Relationships
 
