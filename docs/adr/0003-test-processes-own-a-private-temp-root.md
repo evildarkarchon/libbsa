@@ -9,8 +9,8 @@ The BA2 DX10 snapshot-cleanup tests decide which `libbsa-dx10-snapshot-*` direct
 writer they just ran by scanning the temp root before the write and again after, and treating
 everything new as writer-owned. That diff is the only attribution available, because the production
 name deliberately carries no owner identity: `make_unique_snapshot_directory()`
-(`src/formats/ba2/ba2_dx10_prepare.cpp`, owned by **BA2 DX10 Preparation**'s
-`ba2_dx10_snapshot_store`) composes `libbsa-dx10-snapshot-` plus a 128-bit
+(`src/formats/ba2/ba2_dx10_writer.cpp`, owned by the writer's private snapshot store for
+**BA2 DX10 Preparation**) composes `libbsa-dx10-snapshot-` plus a 128-bit
 `BCryptGenRandom` suffix, and *"BA2 DX10 writer snapshot directory names are unpredictable"*
 (`tests/unit/ba2_dx10_writer_tests.cpp`) pins that as a property worth keeping.
 
@@ -36,8 +36,8 @@ The isolation lives in the **process environment**, not in a library seam.
 That is the part of this decision that needed recording, because the obvious alternative — an
 injectable snapshot root on the BA2 DX10 writer — looks cleaner and is not available here.
 `make_unique_snapshot_directory()` resolves its root at a single call site in an anonymous namespace
-inside `src/formats/ba2/ba2_dx10_prepare.cpp`: no option field, no environment override, nothing
-linkable from a test. `ba2_dx10_snapshot_store` owns that directory privately and exposes no
+inside `src/formats/ba2/ba2_dx10_writer.cpp`: no option field, no environment override, nothing
+linkable from a test. The writer's private snapshot store owns that directory privately and exposes no
 directory-root seam at all. Adding an injectable root would therefore be production code that exists
 solely for test isolation, which `AGENTS.md` forbids outright. Repointing the environment adds no
 seam to the library at all, and covers the production call site precisely *because* it does not go

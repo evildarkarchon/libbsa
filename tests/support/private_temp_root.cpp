@@ -643,7 +643,7 @@ class private_temp_root_state {
     /// The process id alone is not enough -- a crashed run can leave a directory
     /// behind and the id is eventually reused -- so a random component is added
     /// and directory creation itself is the atomic reservation, exactly as
-    /// BA2 DX10 Preparation's `ba2_dx10_snapshot_store` does it.
+    /// BA2 DX10 Preparation does in `src/formats/ba2/ba2_dx10_writer.cpp`.
     std::filesystem::path create_private_root() {
         std::random_device entropy;
         for (int attempt = 0; attempt < max_root_creation_attempts; ++attempt) {

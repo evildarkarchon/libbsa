@@ -65,7 +65,6 @@ add_executable(libbsa_tests
   unit/bsa_writer_execution_tests.cpp
   unit/ba2_writer_execution_tests.cpp
   unit/writer_ownership_tests.cpp
-  unit/writer_stage_tests.cpp
   unit/ba2_archive_serialization_tests.cpp
   unit/ba2_archive_serialization_failure_contract_tests.cpp
   unit/benchmark_policy_tests.cpp
