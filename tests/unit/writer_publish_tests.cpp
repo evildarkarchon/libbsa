@@ -318,21 +318,27 @@ TEST_CASE(
     "writer_publish rejects an empty callback before inspecting output or "
     "reserving a finalization workspace",
     "[unit][writer_publish][publish]") {
-    const std::function<libbsa::result<void>(const libbsa::detail::finalization_workspace&)>
-        empty_callback;
+    const auto require_empty_callback_rejected = [](const std::filesystem::path& target,
+                                                    bool overwrite_existing,
+                                                    std::string_view diagnostic_prefix) {
+        const std::function<libbsa::result<void>(const libbsa::detail::finalization_workspace&)>
+            empty_callback;
+        auto published = libbsa::detail::publish_writer_output(target, overwrite_existing,
+                                                               diagnostic_prefix, empty_callback);
+
+        REQUIRE_FALSE(published.has_value());
+        CHECK(published.error().code == libbsa::error_code::invalid_argument);
+        CHECK(published.error().message ==
+              std::string{diagnostic_prefix} + " finalization callback must not be empty");
+    };
 
     SECTION("existing regular file with overwrite disabled") {
         const auto archive = output_path("empty-callback-existing-file.bsa");
         const auto original = bytes_from_text("existing archive stays untouched");
         write_binary_file(archive, original);
 
-        auto published = libbsa::detail::publish_writer_output(archive, false, "TES3 BSA writer",
-                                                               empty_callback);
+        require_empty_callback_rejected(archive, false, "TES3 BSA writer");
 
-        REQUIRE_FALSE(published.has_value());
-        CHECK(published.error().code == libbsa::error_code::invalid_argument);
-        CHECK(published.error().message ==
-              "TES3 BSA writer finalization callback must not be empty");
         CHECK(read_binary_file(archive) == original);
         CHECK_FALSE(has_libbsa_temp_sibling(archive.parent_path()));
     }
@@ -343,13 +349,8 @@ TEST_CASE(
         std::filesystem::remove_all(directory, fs_error);
         REQUIRE(std::filesystem::create_directory(directory));
 
-        auto published = libbsa::detail::publish_writer_output(directory, true, "BA2 GNRL writer",
-                                                               empty_callback);
+        require_empty_callback_rejected(directory, true, "BA2 GNRL writer");
 
-        REQUIRE_FALSE(published.has_value());
-        CHECK(published.error().code == libbsa::error_code::invalid_argument);
-        CHECK(published.error().message ==
-              "BA2 GNRL writer finalization callback must not be empty");
         CHECK(std::filesystem::is_directory(directory));
         CHECK_FALSE(has_libbsa_temp_sibling(directory.parent_path()));
     }
@@ -357,13 +358,8 @@ TEST_CASE(
     SECTION("free output path creates no workspace and does not throw") {
         const auto archive = output_path("empty-callback-free-path.bsa");
 
-        auto published = libbsa::detail::publish_writer_output(archive, false, "TES4 BSA writer",
-                                                               empty_callback);
+        require_empty_callback_rejected(archive, false, "TES4 BSA writer");
 
-        REQUIRE_FALSE(published.has_value());
-        CHECK(published.error().code == libbsa::error_code::invalid_argument);
-        CHECK(published.error().message ==
-              "TES4 BSA writer finalization callback must not be empty");
         CHECK_FALSE(std::filesystem::exists(archive));
         CHECK_FALSE(has_libbsa_temp_sibling(archive.parent_path()));
     }
@@ -372,13 +368,8 @@ TEST_CASE(
         const auto archive = output_path("missing-parent") / "child.ba2";
         REQUIRE_FALSE(std::filesystem::exists(archive.parent_path()));
 
-        auto published = libbsa::detail::publish_writer_output(archive, false, "BA2 DX10 writer",
-                                                               empty_callback);
+        require_empty_callback_rejected(archive, false, "BA2 DX10 writer");
 
-        REQUIRE_FALSE(published.has_value());
-        CHECK(published.error().code == libbsa::error_code::invalid_argument);
-        CHECK(published.error().message ==
-              "BA2 DX10 writer finalization callback must not be empty");
         CHECK_FALSE(std::filesystem::exists(archive.parent_path()));
     }
 }
@@ -390,20 +381,20 @@ TEST_CASE(
     const auto archive = output_path("overwrite-existing.ba2");
     const auto original = bytes_from_text("original archive");
     const auto replacement = bytes_from_text("replacement archive");
-    std::filesystem::path observed_temp_dir;
+    std::filesystem::path observed_workspace_dir;
     write_binary_file(archive, original);
 
     auto published = libbsa::detail::publish_writer_output(
         archive, true, "BA2 DX10 writer",
         [&](const libbsa::detail::finalization_workspace& workspace) -> libbsa::result<void> {
-            observed_temp_dir = workspace.temporary_archive_path().parent_path();
+            observed_workspace_dir = workspace.temporary_archive_path().parent_path();
             write_binary_file(workspace.temporary_archive_path(), replacement);
             return {};
         });
 
     REQUIRE(published.has_value());
     CHECK(read_binary_file(archive) == replacement);
-    CHECK_FALSE(std::filesystem::exists(observed_temp_dir));
+    CHECK_FALSE(std::filesystem::exists(observed_workspace_dir));
 }
 
 TEST_CASE(
