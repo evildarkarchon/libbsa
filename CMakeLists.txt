@@ -147,8 +147,6 @@ set(libbsa_library_sources
   src/formats/ba2/ba2_archive_serialization.cpp
   src/formats/ba2/ba2_profile.cpp
   src/formats/ba2/ba2_record_identity.cpp
-  src/formats/ba2/ba2_dx10_prepare.cpp
-  src/formats/ba2/ba2_dx10_layout.cpp
   src/formats/ba2/ba2_dx10_writer.cpp
   src/formats/ba2/ba2_gnrl_writer.cpp
   src/formats/bsa/bsa_reader.cpp

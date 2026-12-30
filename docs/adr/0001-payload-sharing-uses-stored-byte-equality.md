@@ -36,7 +36,7 @@ Three facts determined the decision:
    *confirmation* to uncompressed source bytes.
 2. Confirming on source bytes conflicts with a stated constraint. `AGENTS.md` requires streaming I/O
    and bounded scratch buffers rather than whole-archive memory loading, and BA2 DX10 Preparation
-   deliberately releases raw bytes once compression completes (`ba2_dx10_prepare.cpp`, "The
+   deliberately releases raw bytes once compression completes (`ba2_dx10_writer.cpp`, "The
    compressed Stored Payload is the only final-byte owner after this point"). Source-byte
    confirmation would require retaining, re-reading, or decompressing payloads at placement time.
 3. The two rules agree almost everywhere. Compression is deterministic for fixed parameters, so
@@ -97,7 +97,7 @@ Context fact 1 says a dedupe key is only a bucketing device, so changing the key
 output. That generalised one family too far.
 
 BA2 DX10's candidate key carried `raw_size`, `packed_size` and `compression` alongside size and
-fingerprint (`ba2_dx10_layout.cpp`), and those fields were load-bearing rather than narrowing:
+fingerprint (`ba2_dx10_writer.cpp`), and those fields were load-bearing rather than narrowing:
 removing them would have permitted a share between byte-equal chunks whose records declare different
 decode sizes, leaving one record describing content it cannot produce. For that family the key was a
 sharing precondition. The original claim did hold for TES4-family BSA and BA2 GNRL, where differing
