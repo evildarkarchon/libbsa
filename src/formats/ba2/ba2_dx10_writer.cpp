@@ -684,11 +684,6 @@ result<ba2_dx10_placement_plan> plan_placements(std::vector<prepared_entry> entr
 
     std::uint64_t record_bytes = 0;
     for (const auto& entry : entries) {
-        auto chunk_count =
-            checked_narrow<std::uint8_t>(entry.chunks.size(), "BA2 DX10 chunk count");
-        if (!chunk_count) {
-            return chunk_count.error();
-        }
         std::uint64_t chunk_bytes = 0;
         if (!multiply_fits_u64(entry.chunks.size(), ba2_dx10_chunk_header_size, chunk_bytes)) {
             return error{error_code::format_error, "BA2 DX10 chunk table size overflows"};

@@ -100,6 +100,23 @@ struct ba2_dx10_record_metadata {
     std::uint32_t directory_hash{};
 };
 
+struct ba2_dx10_physical_chunk {
+    std::uint64_t payload_offset{};
+    std::uint32_t packed_size{};
+};
+
+struct ba2_dx10_physical_record {
+    ba2_dx10_record_metadata metadata;
+    std::vector<ba2_dx10_physical_chunk> chunks;
+};
+
+struct ba2_dx10_physical_layout {
+    std::uint32_t version{};
+    std::size_t header_size{};
+    std::uint64_t file_table_offset{};
+    std::vector<ba2_dx10_physical_record> records;
+};
+
 constexpr std::string_view snapshot_directory_prefix = "libbsa-dx10-snapshot-";
 
 constexpr auto writer_proof_matrix = std::to_array<writer_proof_case>({
@@ -136,6 +153,26 @@ std::filesystem::path unique_non_ascii_output_path(std::string_view stem) {
     return path;
 }
 
+/// Lists BA2 DX10 snapshot temp directories under `root`, without querying
+/// metadata for unrelated temp entries.
+std::set<std::filesystem::path> snapshot_directories_under(const std::filesystem::path& root) {
+    std::set<std::filesystem::path> paths;
+    std::error_code fs_error;
+    for (const auto& entry : std::filesystem::directory_iterator{root, fs_error}) {
+        const auto name = entry.path().filename().string();
+        if (name.rfind(snapshot_directory_prefix, 0U) != 0U) {
+            continue;
+        }
+
+        std::error_code entry_error;
+        if (entry.is_directory(entry_error) && !entry_error) {
+            paths.insert(entry.path());
+        }
+    }
+    REQUIRE_FALSE(fs_error);
+    return paths;
+}
+
 /// Lists BA2 DX10 snapshot temp directories owned by this process, without
 /// querying metadata for unrelated temp entries.
 ///
@@ -148,22 +185,7 @@ std::filesystem::path unique_non_ascii_output_path(std::string_view stem) {
 /// before/after diff below a guess about ownership; scanning the private root
 /// makes it a fact.
 std::set<std::filesystem::path> snapshot_directories() {
-    std::set<std::filesystem::path> paths;
-    std::error_code fs_error;
-    for (const auto& entry :
-         std::filesystem::directory_iterator{libbsa::tests::private_temp_root(), fs_error}) {
-        const auto name = entry.path().filename().string();
-        if (name.rfind(snapshot_directory_prefix, 0U) != 0U) {
-            continue;
-        }
-
-        std::error_code entry_error;
-        if (entry.is_directory(entry_error)) {
-            paths.insert(entry.path());
-        }
-    }
-    REQUIRE_FALSE(fs_error);
-    return paths;
+    return snapshot_directories_under(libbsa::tests::private_temp_root());
 }
 
 /// This process's private temp root in canonical form, resolved once.
@@ -354,54 +376,84 @@ ba2_dx10_record_metadata expected_record_metadata_for(std::string_view archive_p
             expected_extension_fourcc(extension), libbsa::detail::hash_fo4(directory)};
 }
 
-std::vector<ba2_dx10_record_metadata> read_ba2_dx10_record_metadata(
-    const std::filesystem::path& archive_path) {
+ba2_dx10_physical_layout read_ba2_dx10_physical_layout(const std::filesystem::path& archive_path) {
     const auto bytes = read_binary_file(archive_path);
-    REQUIRE(read_u32_le(bytes, 0U) == 0x5844'5442U);
-    const auto version = read_u32_le(bytes, 4U);
-    REQUIRE(read_u32_le(bytes, 8U) == 0x3031'5844U);
+    REQUIRE(read_u32_le(bytes, 0U) == 0x5844'5442U);  // BTDX
+    ba2_dx10_physical_layout layout;
+    layout.version = read_u32_le(bytes, 4U);
+    REQUIRE(read_u32_le(bytes, 8U) == 0x3031'5844U);  // DX10
     const auto file_count = read_u32_le(bytes, 12U);
-    const auto file_table_offset = read_u64_le(bytes, 16U);
+    layout.file_table_offset = read_u64_le(bytes, 16U);
 
-    std::vector<ba2_dx10_record_metadata> records;
-    records.reserve(file_count);
-    std::size_t record_cursor = version >= 3U ? 36U : (version >= 2U ? 32U : 24U);
+    switch (layout.version) {
+        case 1U:
+            layout.header_size = 24U;
+            break;
+        case 2U:
+            layout.header_size = 32U;
+            break;
+        case 3U:
+            layout.header_size = 36U;
+            break;
+        default:
+            FAIL("unexpected BA2 DX10 archive version: " << layout.version);
+    }
+
+    REQUIRE(layout.header_size <= bytes.size());
+    std::size_t cursor = layout.header_size;
+    layout.records.reserve(file_count);
     for (std::uint32_t index = 0; index < file_count; ++index) {
-        const auto chunk_count = static_cast<unsigned char>(bytes[record_cursor + 13U]);
-        records.push_back({{},
-                           read_u32_le(bytes, record_cursor),
-                           read_ascii4(bytes, record_cursor + 4U),
-                           read_u32_le(bytes, record_cursor + 8U)});
-        record_cursor += 24U + static_cast<std::size_t>(chunk_count) * 24U;
+        REQUIRE(cursor + 24U <= bytes.size());
+        ba2_dx10_physical_record record;
+        record.metadata.name_hash = read_u32_le(bytes, cursor);
+        record.metadata.extension = read_ascii4(bytes, cursor + 4U);
+        record.metadata.directory_hash = read_u32_le(bytes, cursor + 8U);
+        const auto chunk_count = static_cast<std::uint8_t>(bytes[cursor + 13U]);
+        const auto chunk_header_size = read_u16_le(bytes, cursor + 14U);
+        CHECK(chunk_header_size == 24U);
+        cursor += 24U;
+
+        record.chunks.reserve(chunk_count);
+        for (std::uint8_t chunk_index = 0; chunk_index < chunk_count; ++chunk_index) {
+            REQUIRE(cursor + 24U <= bytes.size());
+            const auto payload_offset = read_u64_le(bytes, cursor);
+            const auto packed_size = read_u32_le(bytes, cursor + 8U);
+            CHECK(read_u32_le(bytes, cursor + 20U) == 0xBAAD'F00DU);
+            record.chunks.push_back(ba2_dx10_physical_chunk{payload_offset, packed_size});
+            cursor += 24U;
+        }
+        layout.records.push_back(std::move(record));
     }
 
-    std::size_t name_cursor = static_cast<std::size_t>(file_table_offset);
-    for (auto& record : records) {
-        const auto name_size = read_u16_le(bytes, name_cursor);
+    REQUIRE(layout.file_table_offset <= bytes.size());
+    std::size_t name_cursor = static_cast<std::size_t>(layout.file_table_offset);
+    for (auto& record : layout.records) {
+        const auto length = read_u16_le(bytes, name_cursor);
         name_cursor += 2U;
-        REQUIRE(name_cursor + name_size <= bytes.size());
-        record.filename_table_path.assign(reinterpret_cast<const char*>(bytes.data() + name_cursor),
-                                          name_size);
-        name_cursor += name_size;
+        REQUIRE(name_cursor + length <= bytes.size());
+        record.metadata.filename_table_path.assign(
+            reinterpret_cast<const char*>(bytes.data() + name_cursor), length);
+        name_cursor += length;
     }
-    return records;
+    CHECK(name_cursor == bytes.size());
+    return layout;
 }
 
 void require_writer_record_metadata_matches_reference(
     const std::filesystem::path& archive_path,
     std::span<const std::string_view> added_archive_paths) {
-    const auto records = read_ba2_dx10_record_metadata(archive_path);
-    REQUIRE(records.size() == added_archive_paths.size());
+    const auto layout = read_ba2_dx10_physical_layout(archive_path);
+    REQUIRE(layout.records.size() == added_archive_paths.size());
     for (const auto archive_path_text : added_archive_paths) {
         const auto expected = expected_record_metadata_for(archive_path_text);
         const auto found =
-            std::ranges::find_if(records, [&](const ba2_dx10_record_metadata& record) {
-                return record.filename_table_path == expected.filename_table_path;
+            std::ranges::find_if(layout.records, [&](const ba2_dx10_physical_record& record) {
+                return record.metadata.filename_table_path == expected.filename_table_path;
             });
-        REQUIRE(found != records.end());
-        CHECK(found->name_hash == expected.name_hash);
-        CHECK(found->directory_hash == expected.directory_hash);
-        CHECK(found->extension == expected.extension);
+        REQUIRE(found != layout.records.end());
+        CHECK(found->metadata.name_hash == expected.name_hash);
+        CHECK(found->metadata.directory_hash == expected.directory_hash);
+        CHECK(found->metadata.extension == expected.extension);
     }
 }
 
@@ -682,25 +734,6 @@ std::vector<std::byte> bytes_from_text(std::string_view text) {
     return bytes;
 }
 
-std::set<std::filesystem::path> snapshot_directories_under(const std::filesystem::path& root) {
-    std::set<std::filesystem::path> directories;
-    std::error_code fs_error;
-    for (const auto& entry : std::filesystem::directory_iterator{root, fs_error}) {
-        if (fs_error) {
-            break;
-        }
-        std::error_code entry_error;
-        if (!entry.is_directory(entry_error) || entry_error) {
-            continue;
-        }
-        const auto name = entry.path().filename().string();
-        if (name.rfind(snapshot_directory_prefix, 0U) == 0U) {
-            directories.insert(entry.path());
-        }
-    }
-    return directories;
-}
-
 /// Restores Win32 TMP and TEMP environment variables when leaving scope.
 class scoped_temp_redirect {
    public:
@@ -743,94 +776,6 @@ void deny_inherited_file_creation(const std::filesystem::path& directory) {
         ::SetNamedSecurityInfoW(path_buffer.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
                                 nullptr, nullptr, dacl, nullptr);
     REQUIRE(status == ERROR_SUCCESS);
-}
-
-struct ba2_dx10_physical_chunk {
-    std::uint64_t payload_offset{};
-    std::uint32_t packed_size{};
-    std::uint32_t raw_size{};
-    std::uint16_t start_mip{};
-    std::uint16_t end_mip{};
-};
-
-struct ba2_dx10_physical_record {
-    std::uint8_t chunk_count{};
-    std::vector<ba2_dx10_physical_chunk> chunks;
-};
-
-struct ba2_dx10_physical_layout {
-    std::uint32_t version{};
-    std::size_t header_size{};
-    std::uint64_t file_table_offset{};
-    std::size_t file_size{};
-    std::vector<ba2_dx10_physical_record> records;
-    std::vector<std::string> names;
-};
-
-ba2_dx10_physical_layout read_ba2_dx10_physical_layout(const std::filesystem::path& archive_path) {
-    const auto bytes = read_binary_file(archive_path);
-    REQUIRE(read_u32_le(bytes, 0U) == 0x5844'5442U);  // BTDX
-    ba2_dx10_physical_layout layout;
-    layout.version = read_u32_le(bytes, 4U);
-    REQUIRE(read_u32_le(bytes, 8U) == 0x3031'5844U);  // DX10
-    const auto file_count = read_u32_le(bytes, 12U);
-    layout.file_table_offset = read_u64_le(bytes, 16U);
-    layout.file_size = bytes.size();
-
-    switch (layout.version) {
-        case 1U:
-            layout.header_size = 24U;
-            break;
-        case 2U:
-            layout.header_size = 32U;
-            break;
-        case 3U:
-            layout.header_size = 36U;
-            break;
-        default:
-            FAIL("unexpected BA2 DX10 archive version: " << layout.version);
-    }
-
-    std::size_t cursor = layout.header_size;
-    layout.records.reserve(file_count);
-    for (std::uint32_t index = 0; index < file_count; ++index) {
-        REQUIRE(cursor + 24U <= bytes.size());
-        const auto chunk_count = static_cast<std::uint8_t>(bytes[cursor + 13U]);
-        const auto chunk_header_size = read_u16_le(bytes, cursor + 14U);
-        CHECK(chunk_header_size == 24U);
-        cursor += 24U;
-
-        ba2_dx10_physical_record record;
-        record.chunk_count = chunk_count;
-        record.chunks.reserve(chunk_count);
-        for (std::uint8_t chunk_index = 0; chunk_index < chunk_count; ++chunk_index) {
-            REQUIRE(cursor + 24U <= bytes.size());
-            const auto payload_offset = read_u64_le(bytes, cursor);
-            const auto packed_size = read_u32_le(bytes, cursor + 8U);
-            const auto raw_size = read_u32_le(bytes, cursor + 12U);
-            const auto start_mip = read_u16_le(bytes, cursor + 16U);
-            const auto end_mip = read_u16_le(bytes, cursor + 18U);
-            CHECK(read_u32_le(bytes, cursor + 20U) == 0xBAAD'F00DU);
-            record.chunks.push_back(
-                ba2_dx10_physical_chunk{payload_offset, packed_size, raw_size, start_mip, end_mip});
-            cursor += 24U;
-        }
-        layout.records.push_back(std::move(record));
-    }
-
-    REQUIRE(layout.file_table_offset <= bytes.size());
-    std::size_t name_cursor = static_cast<std::size_t>(layout.file_table_offset);
-    layout.names.reserve(file_count);
-    for (std::uint32_t index = 0; index < file_count; ++index) {
-        const auto length = read_u16_le(bytes, name_cursor);
-        name_cursor += 2U;
-        REQUIRE(name_cursor + length <= bytes.size());
-        layout.names.emplace_back(reinterpret_cast<const char*>(bytes.data() + name_cursor),
-                                  length);
-        name_cursor += length;
-    }
-    CHECK(name_cursor == bytes.size());
-    return layout;
 }
 
 std::vector<std::byte> build_synthetic_256_slice_bc1_dds() {
@@ -2192,8 +2137,8 @@ TEST_CASE(
             CHECK(layout.version == target_case.expected_version);
             CHECK(layout.header_size == target_case.expected_header_size);
             REQUIRE(layout.records.size() == 2U);
-            REQUIRE(layout.names ==
-                    std::vector<std::string>{"textures/layout/a.dds", "textures/layout/z.dds"});
+            REQUIRE(layout.records[0].metadata.filename_table_path == "textures/layout/a.dds");
+            REQUIRE(layout.records[1].metadata.filename_table_path == "textures/layout/z.dds");
             REQUIRE(layout.records[0].chunks.size() == 1U);
             REQUIRE(layout.records[1].chunks.size() == 1U);
 
@@ -2231,9 +2176,12 @@ TEST_CASE(
             CHECK(layout.version == target_case.expected_version);
             CHECK(layout.header_size == target_case.expected_header_size);
             REQUIRE(layout.records.size() == 3U);
-            REQUIRE(layout.names == std::vector<std::string>{"textures/layout/a_shared.dds",
-                                                             "textures/layout/b_shared.dds",
-                                                             "textures/layout/z_unique.dds"});
+            REQUIRE(layout.records[0].metadata.filename_table_path ==
+                    "textures/layout/a_shared.dds");
+            REQUIRE(layout.records[1].metadata.filename_table_path ==
+                    "textures/layout/b_shared.dds");
+            REQUIRE(layout.records[2].metadata.filename_table_path ==
+                    "textures/layout/z_unique.dds");
             REQUIRE(layout.records[0].chunks.size() == 1U);
             REQUIRE(layout.records[1].chunks.size() == 1U);
             REQUIRE(layout.records[2].chunks.size() == 1U);
