@@ -2,11 +2,10 @@
 
 #include <libbsa/result.hpp>
 
-#include <concepts>
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <string_view>
-#include <utility>
 
 namespace libbsa::detail {
 
@@ -53,53 +52,18 @@ class finalization_workspace final {
     std::filesystem::path temporary_archive_path_;
 };
 
-result<void> validate_writer_output_path_before_publish(const std::filesystem::path& output_path,
-                                                        bool overwrite_existing,
-                                                        std::string_view diagnostic_prefix);
-
-result<void> publish_completed_writer_output(const std::filesystem::path& temp_path,
-                                             const std::filesystem::path& output_path,
-                                             bool overwrite_existing,
-                                             std::string_view diagnostic_prefix);
-
 /// Finalizes an archive in an isolated workspace, then publishes its completed
 /// temporary archive to the final host path.
 ///
 /// The callback receives the Finalization Workspace and must perform
-/// preparation, layout, and serialization before returning success. The helper
-/// validates and reserves the destination before invoking it, then owns
-/// atomic/no-replace publication and best-effort workspace cleanup.
-template <typename Finalize>
-    requires requires(Finalize&& callback, const finalization_workspace& workspace) {
-        { std::forward<Finalize>(callback)(workspace) } -> std::same_as<result<void>>;
-    }
-result<void> publish_writer_output(const std::filesystem::path& output_path,
-                                   bool overwrite_existing, std::string_view diagnostic_prefix,
-                                   Finalize&& finalize) {
-    auto validated_output = validate_writer_output_path_before_publish(
-        output_path, overwrite_existing, diagnostic_prefix);
-    if (!validated_output) {
-        return validated_output.error();
-    }
-
-    auto reserved_workspace = finalization_workspace::reserve(output_path, diagnostic_prefix);
-    if (!reserved_workspace) {
-        return reserved_workspace.error();
-    }
-
-    auto workspace = std::move(reserved_workspace).value();
-    auto finalized = std::forward<Finalize>(finalize)(workspace);
-    if (!finalized) {
-        return finalized.error();
-    }
-
-    auto published = publish_completed_writer_output(
-        workspace.temporary_archive_path(), output_path, overwrite_existing, diagnostic_prefix);
-    if (!published) {
-        return published.error();
-    }
-
-    return {};
-}
+/// preparation, layout, and serialization before returning success. Empty
+/// callbacks are rejected with `error_code::invalid_argument` before inspecting
+/// the destination or reserving a workspace. Otherwise, the helper validates
+/// and reserves the destination before invoking it, then owns atomic/no-replace
+/// publication and best-effort workspace cleanup.
+result<void> publish_writer_output(
+    const std::filesystem::path& output_path, bool overwrite_existing,
+    std::string_view diagnostic_prefix,
+    const std::function<result<void>(const finalization_workspace&)>& finalize);
 
 }  // namespace libbsa::detail

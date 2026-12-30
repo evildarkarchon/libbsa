@@ -1,12 +1,5 @@
 #include <detail/writer_publish.hpp>
 
-#include <detail/atomic_file_ops.hpp>
-
-#include <cstdint>
-#include <string>
-#include <system_error>
-
-#if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -14,7 +7,11 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#endif
+
+#include <cstdint>
+#include <string>
+#include <system_error>
+#include <utility>
 
 namespace libbsa::detail {
 namespace {
@@ -39,7 +36,6 @@ result<bool> path_exists_noexcept(const std::filesystem::path& path,
 
 result<bool> path_is_reparse_point_noexcept(const std::filesystem::path& path,
                                             std::string_view diagnostic_prefix) {
-#if defined(_WIN32)
     const auto attributes = GetFileAttributesW(path.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES) {
         const auto last_error = GetLastError();
@@ -53,11 +49,95 @@ result<bool> path_is_reparse_point_noexcept(const std::filesystem::path& path,
     // Symlinks to files can still look regular through std::filesystem, so check
     // the Windows path itself.
     return (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
-#else
-    (void)path;
-    (void)diagnostic_prefix;
-    return false;
-#endif
+}
+
+/// Publishes a completed temporary regular file to its final host path without
+/// replacing an existing path. The operation fails if another actor already
+/// owns the destination at publish time.
+bool publish_file_without_replace(const std::filesystem::path& temp_path,
+                                  const std::filesystem::path& output_path) {
+    // MoveFileEx without MOVEFILE_REPLACE_EXISTING gives Windows' atomic
+    // no-replace publish semantics.
+    return MoveFileExW(temp_path.c_str(), output_path.c_str(), MOVEFILE_WRITE_THROUGH) != 0;
+}
+
+/// Replaces an existing host file with a completed temporary regular file using
+/// the platform's atomic replacement primitive. If the primitive fails, the
+/// destination name remains owned by the original file.
+bool replace_file_atomically(const std::filesystem::path& temp_path,
+                             const std::filesystem::path& output_path) {
+    return MoveFileExW(temp_path.c_str(), output_path.c_str(),
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+}
+
+result<void> validate_writer_output_path_before_publish(const std::filesystem::path& output_path,
+                                                        bool overwrite_existing,
+                                                        std::string_view diagnostic_prefix) {
+    auto output_exists = path_exists_noexcept(output_path, diagnostic_prefix);
+    if (!output_exists) {
+        return output_exists.error();
+    }
+
+    if (!overwrite_existing) {
+        if (output_exists.value()) {
+            return error{error_code::io_error,
+                         prefixed_message(diagnostic_prefix, "output host path already exists")};
+        }
+        return {};
+    }
+
+    auto output_is_reparse_point = path_is_reparse_point_noexcept(output_path, diagnostic_prefix);
+    if (!output_is_reparse_point) {
+        return output_is_reparse_point.error();
+    }
+    if (output_is_reparse_point.value()) {
+        return error{error_code::io_error,
+                     prefixed_message(diagnostic_prefix,
+                                      "refuses to replace reparse-point output host path")};
+    }
+
+    if (output_exists.value()) {
+        std::error_code fs_error;
+        const bool is_regular = std::filesystem::is_regular_file(output_path, fs_error);
+        if (fs_error || !is_regular) {
+            return error{error_code::io_error,
+                         prefixed_message(diagnostic_prefix,
+                                          "refuses to replace non-regular output host path")};
+        }
+    }
+
+    return {};
+}
+
+result<void> publish_completed_writer_output(const std::filesystem::path& temp_path,
+                                             const std::filesystem::path& output_path,
+                                             bool overwrite_existing,
+                                             std::string_view diagnostic_prefix) {
+    if (overwrite_existing) {
+        auto output_is_reparse_point =
+            path_is_reparse_point_noexcept(output_path, diagnostic_prefix);
+        if (!output_is_reparse_point) {
+            return output_is_reparse_point.error();
+        }
+        if (output_is_reparse_point.value()) {
+            return error{error_code::io_error,
+                         prefixed_message(diagnostic_prefix,
+                                          "refuses to replace reparse-point output host path")};
+        }
+
+        if (!replace_file_atomically(temp_path, output_path)) {
+            return error{error_code::io_error,
+                         prefixed_message(diagnostic_prefix, "failed to publish output host path")};
+        }
+        return {};
+    }
+
+    if (!publish_file_without_replace(temp_path, output_path)) {
+        return error{error_code::io_error,
+                     prefixed_message(diagnostic_prefix,
+                                      "failed to publish output host path without overwrite")};
+    }
+    return {};
 }
 
 }  // namespace
@@ -119,75 +199,39 @@ void finalization_workspace::cleanup() noexcept {
     temporary_archive_path_.clear();
 }
 
-result<void> validate_writer_output_path_before_publish(const std::filesystem::path& output_path,
-                                                        bool overwrite_existing,
-                                                        std::string_view diagnostic_prefix) {
-    auto output_exists = path_exists_noexcept(output_path, diagnostic_prefix);
-    if (!output_exists) {
-        return output_exists.error();
+result<void> publish_writer_output(
+    const std::filesystem::path& output_path, bool overwrite_existing,
+    std::string_view diagnostic_prefix,
+    const std::function<result<void>(const finalization_workspace&)>& finalize) {
+    if (!finalize) {
+        return error{
+            error_code::invalid_argument,
+            prefixed_message(diagnostic_prefix, "finalization callback must not be empty")};
     }
 
-    if (!overwrite_existing) {
-        if (output_exists.value()) {
-            return error{error_code::io_error,
-                         prefixed_message(diagnostic_prefix, "output host path already exists")};
-        }
-        return {};
+    auto validated_output = validate_writer_output_path_before_publish(
+        output_path, overwrite_existing, diagnostic_prefix);
+    if (!validated_output) {
+        return validated_output.error();
     }
 
-    auto output_is_reparse_point = path_is_reparse_point_noexcept(output_path, diagnostic_prefix);
-    if (!output_is_reparse_point) {
-        return output_is_reparse_point.error();
-    }
-    if (output_is_reparse_point.value()) {
-        return error{error_code::io_error,
-                     prefixed_message(diagnostic_prefix,
-                                      "refuses to replace reparse-point output host path")};
+    auto reserved_workspace = finalization_workspace::reserve(output_path, diagnostic_prefix);
+    if (!reserved_workspace) {
+        return reserved_workspace.error();
     }
 
-    if (output_exists.value()) {
-        std::error_code fs_error;
-        const bool is_regular = std::filesystem::is_regular_file(output_path, fs_error);
-        if (fs_error || !is_regular) {
-            return error{error_code::io_error,
-                         prefixed_message(diagnostic_prefix,
-                                          "refuses to replace non-regular output host path")};
-        }
+    auto workspace = std::move(reserved_workspace).value();
+    auto finalized = finalize(workspace);
+    if (!finalized) {
+        return finalized.error();
     }
 
-    return {};
-}
-
-result<void> publish_completed_writer_output(const std::filesystem::path& temp_path,
-                                             const std::filesystem::path& output_path,
-                                             bool overwrite_existing,
-                                             std::string_view diagnostic_prefix) {
-    if (overwrite_existing) {
-        auto output_is_reparse_point =
-            path_is_reparse_point_noexcept(output_path, diagnostic_prefix);
-        if (!output_is_reparse_point) {
-            return output_is_reparse_point.error();
-        }
-        if (output_is_reparse_point.value()) {
-            return error{error_code::io_error,
-                         prefixed_message(diagnostic_prefix,
-                                          "refuses to replace reparse-point output host path")};
-        }
-
-        auto published = detail::replace_file_atomically(temp_path, output_path);
-        if (!published) {
-            return error{error_code::io_error,
-                         prefixed_message(diagnostic_prefix, "failed to publish output host path")};
-        }
-        return {};
-    }
-
-    auto published = detail::publish_file_without_replace(temp_path, output_path);
+    auto published = publish_completed_writer_output(
+        workspace.temporary_archive_path(), output_path, overwrite_existing, diagnostic_prefix);
     if (!published) {
-        return error{error_code::io_error,
-                     prefixed_message(diagnostic_prefix,
-                                      "failed to publish output host path without overwrite")};
+        return published.error();
     }
+
     return {};
 }
 

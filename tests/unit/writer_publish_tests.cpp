@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <optional>
 #include <set>
 #include <span>
@@ -23,7 +24,6 @@
 #include <utility>
 #include <vector>
 
-#if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -31,7 +31,6 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#endif
 
 namespace {
 
@@ -112,7 +111,15 @@ std::vector<std::byte> read_binary_file(const std::filesystem::path& path) {
     return bytes;
 }
 
-#if defined(_WIN32)
+bool has_libbsa_temp_sibling(const std::filesystem::path& directory) {
+    for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+        if (entry.path().filename().string().find(".libbsa-tmp-") != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
 class read_only_file_guard {
    public:
     explicit read_only_file_guard(std::filesystem::path path) : path_(std::move(path)) {}
@@ -156,7 +163,6 @@ bool try_create_file_symlink(const std::filesystem::path& link_path,
         << fs_error.message());
     return false;
 }
-#endif
 
 }  // namespace
 
@@ -309,30 +315,92 @@ TEST_CASE(
 }
 
 TEST_CASE(
+    "writer_publish rejects an empty callback before inspecting output or "
+    "reserving a finalization workspace",
+    "[unit][writer_publish][publish]") {
+    const auto require_empty_callback_rejected = [](const std::filesystem::path& target,
+                                                    bool overwrite_existing,
+                                                    std::string_view diagnostic_prefix) {
+        const std::function<libbsa::result<void>(const libbsa::detail::finalization_workspace&)>
+            empty_callback;
+        auto published = libbsa::detail::publish_writer_output(target, overwrite_existing,
+                                                               diagnostic_prefix, empty_callback);
+
+        REQUIRE_FALSE(published.has_value());
+        CHECK(published.error().code == libbsa::error_code::invalid_argument);
+        CHECK(published.error().message ==
+              std::string{diagnostic_prefix} + " finalization callback must not be empty");
+    };
+
+    SECTION("existing regular file with overwrite disabled") {
+        const auto archive = output_path("empty-callback-existing-file.bsa");
+        const auto original = bytes_from_text("existing archive stays untouched");
+        write_binary_file(archive, original);
+
+        require_empty_callback_rejected(archive, false, "TES3 BSA writer");
+
+        CHECK(read_binary_file(archive) == original);
+        CHECK_FALSE(has_libbsa_temp_sibling(archive.parent_path()));
+    }
+
+    SECTION("existing directory with overwrite enabled") {
+        const auto directory = output_path("empty-callback-existing-dir.ba2");
+        std::error_code fs_error;
+        std::filesystem::remove_all(directory, fs_error);
+        REQUIRE(std::filesystem::create_directory(directory));
+
+        require_empty_callback_rejected(directory, true, "BA2 GNRL writer");
+
+        CHECK(std::filesystem::is_directory(directory));
+        CHECK_FALSE(has_libbsa_temp_sibling(directory.parent_path()));
+    }
+
+    SECTION("free output path creates no workspace and does not throw") {
+        const auto archive = output_path("empty-callback-free-path.bsa");
+
+        require_empty_callback_rejected(archive, false, "TES4 BSA writer");
+
+        CHECK_FALSE(std::filesystem::exists(archive));
+        CHECK_FALSE(has_libbsa_temp_sibling(archive.parent_path()));
+    }
+
+    SECTION("missing parent directory never attempts workspace reservation") {
+        const auto archive = output_path("missing-parent") / "child.ba2";
+        REQUIRE_FALSE(std::filesystem::exists(archive.parent_path()));
+
+        require_empty_callback_rejected(archive, false, "BA2 DX10 writer");
+
+        CHECK_FALSE(std::filesystem::exists(archive.parent_path()));
+    }
+}
+
+TEST_CASE(
     "writer_publish overwrites existing regular archives through the "
     "atomic replacement path",
     "[unit][writer_publish][publish][overwrite]") {
     const auto archive = output_path("overwrite-existing.ba2");
     const auto original = bytes_from_text("original archive");
     const auto replacement = bytes_from_text("replacement archive");
+    std::filesystem::path observed_workspace_dir;
     write_binary_file(archive, original);
 
     auto published = libbsa::detail::publish_writer_output(
         archive, true, "BA2 DX10 writer",
         [&](const libbsa::detail::finalization_workspace& workspace) -> libbsa::result<void> {
+            observed_workspace_dir = workspace.temporary_archive_path().parent_path();
             write_binary_file(workspace.temporary_archive_path(), replacement);
             return {};
         });
 
     REQUIRE(published.has_value());
     CHECK(read_binary_file(archive) == replacement);
+    CHECK_FALSE(std::filesystem::exists(observed_workspace_dir));
 }
 
 TEST_CASE(
     "writer_publish preserves read-only overwrite targets when "
     "replacement is denied",
     "[unit][writer_publish][publish][overwrite]") {
-#if defined(_WIN32)
     const auto archive = output_path("read-only-existing.ba2");
     const auto original = bytes_from_text("read-only original archive");
     const auto replacement = bytes_from_text("replacement archive");
@@ -357,18 +425,12 @@ TEST_CASE(
           std::string::npos);
     CHECK(read_binary_file(archive) == original);
     CHECK_FALSE(std::filesystem::exists(observed_temp_dir));
-#else
-    SUCCEED(
-        "read-only overwrite preservation is covered by Windows writer "
-        "publish tests");
-#endif
 }
 
 TEST_CASE(
     "writer_publish rejects existing reparse-point overwrite targets "
     "before writing",
     "[unit][writer_publish][publish][overwrite]") {
-#if defined(_WIN32)
     const auto archive = output_path("existing-reparse-output.ba2");
     const auto target = archive.parent_path() / "existing-reparse-target.bin";
     const auto target_bytes = bytes_from_text("target bytes remain caller owned");
@@ -393,18 +455,12 @@ TEST_CASE(
     CHECK_FALSE(callback_called);
     CHECK(is_reparse_point(archive));
     CHECK(read_binary_file(target) == target_bytes);
-#else
-    SUCCEED(
-        "reparse-point overwrite refusal is covered by Windows writer "
-        "publish tests");
-#endif
 }
 
 TEST_CASE(
     "writer_publish rejects reparse-point overwrite targets introduced "
     "before final publication",
     "[unit][writer_publish][publish][overwrite]") {
-#if defined(_WIN32)
     const auto archive = output_path("raced-reparse-output.ba2");
     const auto target = archive.parent_path() / "raced-reparse-target.bin";
     const auto target_bytes = bytes_from_text("raced target bytes remain caller owned");
@@ -440,11 +496,6 @@ TEST_CASE(
     CHECK(is_reparse_point(archive));
     CHECK(read_binary_file(target) == target_bytes);
     CHECK_FALSE(std::filesystem::exists(observed_temp_dir));
-#else
-    SUCCEED(
-        "raced reparse-point overwrite refusal is covered by Windows writer "
-        "publish tests");
-#endif
 }
 
 TEST_CASE("writer_publish rejects non-regular overwrite targets before writing",
@@ -498,7 +549,6 @@ TEST_CASE(
 
 TEST_CASE("writer_publish cleanup failure never replaces the callback error",
           "[unit][writer_publish][publish][workspace][cleanup]") {
-#if defined(_WIN32)
     const auto archive = output_path("held-snapshot-cleanup-error.ba2");
     std::filesystem::path observed_workspace_dir;
     HANDLE held_snapshot = INVALID_HANDLE_VALUE;
@@ -525,9 +575,6 @@ TEST_CASE("writer_publish cleanup failure never replaces the callback error",
     std::error_code fs_error;
     std::filesystem::remove_all(observed_workspace_dir, fs_error);
     REQUIRE_FALSE(fs_error);
-#else
-    SUCCEED("cleanup-error precedence is covered by Windows writer publish tests");
-#endif
 }
 
 TEST_CASE("writer_publish cleans the workspace after callback failure",
